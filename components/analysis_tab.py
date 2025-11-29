@@ -1,5 +1,6 @@
 from dash import html, dcc
 import dash_bootstrap_components as dbc
+from utils.analyzer import check_normality
 
 def render_analysis_tab(df):
     """

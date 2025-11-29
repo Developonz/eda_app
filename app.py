@@ -4,15 +4,18 @@ import dash_bootstrap_components as dbc
 import pandas as pd
 import plotly.express as px
 
-from utils.data_manager import parse_upload_and_save, load_data
+from utils.data_manager import parse_upload_and_save, load_data, save_data 
+from utils.analyzer import get_outlier_details, remove_outliers_iqr, check_normality
 
-# Компоненты (Layout)
 from components.overview_tab import render_overview_tab
 from components.analysis_tab import render_analysis_tab
 from components.interactions_tab import render_interactions_tab
+from components.outliers_tab import render_outliers_tab
 
-# Функции визуализации (Logic) - ОНИ ЛЕЖАТ В UTILS/VISUALIZER
+
+# Функции для callbacks
 from utils.visualizer import (
+    create_numeric_plots,
     create_scatter_plot, 
     create_numeric_plots, 
     create_categorical_plots, 
@@ -119,6 +122,7 @@ content = html.Div(
                                     className="custom-tab", selected_className="custom-tab--selected"),
                             dcc.Tab(label='🔗 Взаимосвязи', value='tab-correlations',
                                     className="custom-tab", selected_className="custom-tab--selected"),
+                            dcc.Tab(label='⚡ Выбросы', value='tab-outliers', className="custom-tab", selected_className="custom-tab--selected"),
                         ],
                         colors={"border": "white", "primary": "#1a75ff", "background": "#f9f9f9"}
                     )
@@ -207,6 +211,8 @@ def render_content(tab, file_path):
         return render_analysis_tab(df)
     elif tab == 'tab-correlations':
         return render_interactions_tab(df)
+    elif tab == 'tab-outliers':
+        return render_outliers_tab(df)
 
 # 4. Callback для графиков анализа (БЕЗ ИЗМЕНЕНИЙ)
 @app.callback(
@@ -224,14 +230,36 @@ def update_analysis_graphs(selected_column, file_path):
     if is_numeric:
         fig_hist, fig_box = create_numeric_plots(df, selected_column)
         stats_table = calculate_numeric_stats(df, selected_column)
+        
+        # --- НОВАЯ ЛОГИКА: ПРОВЕРКА НОРМАЛЬНОСТИ ---
+        norm_res = check_normality(df, selected_column)
+        
+        # Цвет карточки зависит от результата
+        norm_color = "success" if norm_res['is_normal'] else "warning"
+        norm_icon = "✅" if norm_res['is_normal'] else "❌"
+        
+        normality_card = dbc.Card([
+            dbc.CardHeader("Проверка на нормальность (Normaltest)"),
+            dbc.CardBody([
+                html.H5(f"{norm_icon} {norm_res['message']}", className="card-title"),
+                html.P(f"P-value: {norm_res['p_value']}", className="card-text mb-0"),
+                html.Small("Если p-value > 0.05, гипотеза о нормальности не отвергается.", className="text-muted")
+            ])
+        ], color=norm_color, inverse=False, outline=True, className="mt-3")
+        
         return html.Div([
             dbc.Row([
                 dbc.Col(dcc.Graph(figure=fig_hist), width=8),
-                dbc.Col([html.H5("Статистика", className="mt-3"), stats_table], width=4)
+                dbc.Col([
+                    html.H5("Статистика", className="mt-3"), 
+                    stats_table,
+                    normality_card # <--- Вставили карточку сюда
+                ], width=4)
             ]),
             dbc.Row([dbc.Col(dcc.Graph(figure=fig_box), width=12)])
         ])
     else:
+        # (Категориальная часть без изменений)
         fig_bar, fig_pie = create_categorical_plots(df, selected_column)
         return html.Div([
             dbc.Row([
@@ -252,6 +280,74 @@ def update_scatter(x_col, y_col, file_path):
         return px.scatter(title="Ожидание выбора данных...")
     df = load_data(file_path)
     return create_scatter_plot(df, x_col, y_col)
+
+@app.callback(
+    [Output('outlier-stats-content', 'children'),
+     Output('outlier-graph', 'figure')],
+    [Input('outlier-column-selector', 'value'),
+     Input('stored-file-path', 'data')] # Слушаем файл, вдруг он обновился
+)
+def update_outlier_view(col, file_path):
+    if not col or not file_path:
+        return "Выберите колонку", {}
+    
+    df = load_data(file_path)
+    
+    # 1. Считаем статистику
+    stats = get_outlier_details(df, col)
+    
+    # Формируем текст для карточки
+    stats_card = html.Div([
+        html.P(f"Найдено выбросов: {stats['count']} строк ({stats['pct']}%)"),
+        html.P(f"Нижняя граница: {stats['lower']}"),
+        html.P(f"Верхняя граница: {stats['upper']}"),
+        html.Hr(),
+        html.B("Рекомендация: "),
+        html.Span("Удалить" if stats['count'] > 0 else "Действия не требуются", 
+                  className="text-danger" if stats['count'] > 0 else "text-success")
+    ])
+    
+    # 2. Рисуем Boxplot (используем уже готовую функцию из visualizer, но можно упростить)
+    # Нам нужен просто boxplot, возьмем часть логики из create_numeric_plots или напишем тут
+    fig = px.box(df, y=col, title=f"Boxplot: {col}", points="outliers", 
+                 color_discrete_sequence=['#e74c3c'])
+    
+    # Добавим линии границ
+    fig.add_hline(y=stats['upper'], line_dash="dash", line_color="green", annotation_text="Upper Bound")
+    fig.add_hline(y=stats['lower'], line_dash="dash", line_color="green", annotation_text="Lower Bound")
+
+    return stats_card, fig
+
+# 7. Обработка нажатия кнопки "Удалить"
+@app.callback(
+    Output('removal-status', 'children'),
+    [Input('btn-remove-outliers', 'n_clicks')],
+    [State('outlier-column-selector', 'value'),
+     State('stored-file-path', 'data')]
+)
+def remove_outliers_callback(n_clicks, col, file_path):
+    if not n_clicks or n_clicks == 0:
+        return ""
+    
+    df = load_data(file_path)
+    old_len = len(df)
+    
+    # Чистим
+    df_clean = remove_outliers_iqr(df, col)
+    new_len = len(df_clean)
+    diff = old_len - new_len
+    
+    if diff == 0:
+        return dbc.Alert("Выбросов не найдено, ничего не удалено.", color="warning")
+    
+    # Сохраняем на диск (ВАЖНО!)
+    save_data(df_clean, file_path)
+    
+    # Возвращаем сообщение. 
+    # Обрати внимание: так как мы перезаписали файл, callback #6 сработает автоматически (он слушает file_path) 
+    # и обновит график!
+    return dbc.Alert(f"Успешно удалено {diff} строк!", color="success")
+
 
 if __name__ == '__main__':
     app.run(debug=True)

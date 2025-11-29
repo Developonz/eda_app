@@ -57,3 +57,17 @@ def load_data(file_path):
             print(f"Error loading parquet: {e}")
             return None
     return None
+
+def save_data(df, file_path):
+    """
+    Перезаписывает существующий Parquet файл новыми данными.
+    Используется после очистки выбросов.
+    """
+    try:
+        if file_path and os.path.exists(file_path):
+            df.to_parquet(file_path)
+            return True
+        return False
+    except Exception as e:
+        print(f"Error saving data: {e}")
+        return False
