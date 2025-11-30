@@ -1,140 +1,123 @@
 import plotly.express as px
-import plotly.figure_factory as ff # Нужен для KDE
+import plotly.figure_factory as ff
 import plotly.graph_objects as go
+from plotly.subplots import make_subplots
 import pandas as pd
-from dash import dash_table
+import numpy as np
+from scipy import stats
 
-# --- 1. ГРАФИКИ ДЛЯ ОДНОМЕРНОГО АНАЛИЗА ---
+def create_numeric_plots_detailed(df, col, log_scale=False):
+    clean = df[col].dropna()
+    if log_scale and np.issubdtype(clean.dtype, np.number): clean = clean[clean > 0]; prefix = f"Log({col})"
+    else: prefix = col
+    f1 = px.histogram(clean, x=clean, log_x=log_scale, marginal="box", title=f"Dist: {prefix}", opacity=0.7)
+    f2 = px.ecdf(clean, x=clean, log_x=log_scale, title="ECDF")
+    try:
+        if log_scale: clean = np.log1p(clean)
+        (osm, osr), (slope, intercept, r) = stats.probplot(clean, dist="norm")
+        f3 = go.Figure()
+        f3.add_trace(go.Scatter(x=osm, y=osr, mode='markers', name='Data'))
+        f3.add_trace(go.Scatter(x=osm, y=slope*osm+intercept, mode='lines', name='Normal', line=dict(color='red')))
+        f3.update_layout(title="QQ-Plot")
+    except: f3 = px.scatter(title="QQ Error")
+    return f1, f2, f3
 
-def create_numeric_plots(df, col):
-    """
-    Строит:
-    1. Distplot (Гистограмма + KDE линия)
-    2. Boxplot
-    """
-    # Удаляем NaN для построения графика, иначе distplot упадет
-    clean_data = df[col].dropna()
-    
-    # 1. Histogram + KDE
-    # Используем figure_factory, так как это самый надежный способ сделать KDE в Plotly
-    hist_data = [clean_data]
-    group_labels = ['Распределение']
-    
-    # Создаем distplot (curve_type='kde' рисует плавную линию)
-    fig_hist = ff.create_distplot(hist_data, group_labels, show_hist=True, show_rug=False, 
-                                  colors=['#3498db'])
-    
-    fig_hist.update_layout(title=f"Распределение + KDE: {col}", showlegend=False)
-    fig_hist.update_yaxes(title_text="Плотность")
-    
-    # 2. Box Plot
-    fig_box = px.box(df, x=col, title=f"Boxplot: {col}", points="outliers",
-                     color_discrete_sequence=['#e74c3c'])
-    
-    return fig_hist, fig_box
+def create_categorical_plots_detailed(df, col):
+    c = df[col].value_counts(); 
+    if len(c)>10: c = pd.concat([c.head(10), pd.Series([c.iloc[10:].sum()], index=['Others'])])
+    d = c.reset_index(); d.columns = [col, 'Count']
+    return px.bar(d, x=col, y='Count', title=f"Top 10: {col}"), px.pie(d, values='Count', names=col, title=f"Pie: {col}")
 
-def create_categorical_plots(df, col):
-    # (Оставляем как было, код рабочий)
-    val_counts = df[col].value_counts().nlargest(20).reset_index()
-    val_counts.columns = [col, 'Count']
-    fig_bar = px.bar(val_counts, x=col, y='Count', title=f"Частоты: {col}",
-                     text='Count', color='Count', color_continuous_scale='Blues')
-    fig_pie = px.pie(val_counts, values='Count', names=col, title=f"Доли: {col}", hole=0.3)
-    return fig_bar, fig_pie
-
-def calculate_numeric_stats(df, col):
-    # (Оставляем как было)
-    desc = df[col].describe()
-    skew = df[col].skew()
-    kurt = df[col].kurt()
-    stats_data = [
-        {"Metric": "Count", "Value": round(desc['count'], 0)},
-        {"Metric": "Mean", "Value": round(desc['mean'], 2)},
-        {"Metric": "Median", "Value": round(desc['50%'], 2)},
-        {"Metric": "Std Dev", "Value": round(desc['std'], 2)},
-        {"Metric": "Min", "Value": desc['min']},
-        {"Metric": "Max", "Value": desc['max']},
-        {"Metric": "Skewness", "Value": round(skew, 2)},
-        {"Metric": "Kurtosis", "Value": round(kurt, 2)},
-    ]
-    return dash_table.DataTable(
-        data=stats_data,
-        columns=[{"name": i, "id": i} for i in ["Metric", "Value"]],
-        style_cell={'textAlign': 'left'},
-        style_header={'fontWeight': 'bold', 'backgroundColor': '#f8f9fa'}
-    )
-
-# --- 2. ГРАФИКИ ДЛЯ ОБЗОРА (НОВЫЕ) ---
+def create_missing_bar(df):
+    m = df.isnull().sum(); m = m[m>0]
+    if m.empty: return px.bar(title="No Missing")
+    return px.bar(pd.DataFrame({'C':m.index,'V':m.values}), x='V', y='C', orientation='h', title="Missing Count")
 
 def create_missing_matrix(df):
-    """
-    Строит матрицу пропусков (аналог missingno.matrix).
-    Черный цвет = данные есть, Белый = пропуск.
-    """
-    # Создаем бинарную матрицу (0 - пропуск, 1 - значение)
-    # Используем slice, если строк слишком много (>1000), чтобы браузер не завис
-    display_df = df if len(df) < 2000 else df.sample(2000)
-    
-    binary_matrix = display_df.isnull()
-    
-    fig = px.imshow(binary_matrix, 
-                    title="Матрица пропущенных значений (Желтый = Пропуск)",
-                    labels=dict(x="Переменные", y="Строки", color="Пропуск"),
-                    color_continuous_scale=[[0, 'black'], [1, 'yellow']], # Черный - есть данные, Желтый - нет
-                    aspect="auto")
-    
-    # Убираем подписи оси Y, так как строк может быть много
-    fig.update_yaxes(visible=False)
-    return fig
+    d = df.sample(min(2000, len(df))) if len(df)>2000 else df
+    f = px.imshow(d.isnull(), aspect="auto", color_continuous_scale=[[0,'black'],[1,'#f1c40f']], title="Missing Matrix")
+    f.update_yaxes(visible=False); return f
 
-# --- 3. ГРАФИКИ ДЛЯ ВЗАИМОСВЯЗЕЙ (ОБНОВЛЕННЫЕ) ---
+def create_nullity_heatmap(corr):
+    if corr.empty: return px.imshow([[0]], title="No Data")
+    return px.imshow(corr, text_auto=".2f", aspect="auto", color_continuous_scale='RdBu_r', zmin=-1, zmax=1, title="Nullity Correlation")
 
-def create_correlation_heatmap(df):
-    # (Оставляем как было)
-    df_numeric = df.select_dtypes(include=['number'])
-    if df_numeric.shape[1] < 2:
-        return px.imshow([[0]], title="Мало данных")
-    corr_matrix = df_numeric.corr(numeric_only=True).round(2)
-    fig = px.imshow(corr_matrix, text_auto=True, aspect="auto",
+def create_global_correlation_plot(df):
+    num_df = df.select_dtypes(include=['number'])
+    if num_df.shape[1] < 2: return px.imshow([[0]], title="Need >1 numeric")
+    
+    corr = num_df.corr()
+    
+    # 1. Расчет динамической высоты
+    # 30 пикселей на одну строку + 150 пикселей на заголовки и отступы
+    # Если переменных мало (например 5), берем минимум 500px
+    n_vars = len(corr)
+    dynamic_height = max(500, n_vars * 30 + 150)
+    
+    # 2. Подготовка подписей
+    cols = corr.columns.tolist()
+    # Сокращаем для осей до 20 символов, чтобы не занимать пол экрана
+    short_cols = [c[:20] + '...' if len(str(c)) > 20 else str(c) for c in cols]
+    
+    fig = px.imshow(corr, 
+                    x=cols, y=cols, # Данные полные (для tooltip)
+                    text_auto=".2f" if n_vars < 20 else False, 
+                    aspect="auto", # Важно: позволяет прямоугольникам растягиваться
                     color_continuous_scale='RdBu_r', zmin=-1, zmax=1,
-                    title="Матрица корреляций")
+                    title="Глобальная корреляционная матрица")
+    
+    # 3. Настройка осей и отступов
+    fig.update_layout(
+        height=dynamic_height, # Применяем рассчитанную высоту
+        margin=dict(l=200, b=150, t=50, r=50), # l=200 дает место длинным названиям слева
+        xaxis=dict(tickmode='array', tickvals=np.arange(n_vars), ticktext=short_cols, tickangle=45), # Наклон текста снизу
+        yaxis=dict(tickmode='array', tickvals=np.arange(n_vars), ticktext=short_cols)
+    )
+    
     return fig
 
-def create_scatter_plot(df, x_col, y_col):
-    # (Оставляем как было, можно добавить color)
-    if x_col not in df.columns or y_col not in df.columns:
-        return px.scatter(title="Выберите переменные")
-    
-    # Авто-определение цвета
-    color_col = None
-    cat_cols = df.select_dtypes(include=['object', 'category']).columns
-    for col in cat_cols:
-        if df[col].nunique() <= 10:
-            color_col = col
-            break
-            
-    fig = px.scatter(df, x=x_col, y=y_col, color=color_col,
-                     title=f"{x_col} vs {y_col}", template="plotly_white")
-    return fig
+def create_target_corr_plot(corr):
+    if corr.empty: return px.bar(title="No Data")
+    return px.bar(corr, x='Correlation', y='Feature', orientation='h', title="Top Correlations")
 
-def create_pairplot(df):
-    """
-    Строит Pairplot (Scatter Matrix) для числовых переменных.
-    Ограничиваем 5-ю переменными, чтобы не повесить браузер.
-    """
-    num_cols = df.select_dtypes(include=['number']).columns
+def create_bivariate_plot(df, x_col, y_col, color_col=None):
+    # Защита от x=y
+    if x_col == y_col: return px.histogram(df, x=x_col, color=color_col, title=f"Dist: {x_col}")
     
-    # Берем топ-5 числовых колонок для pairplot
-    cols_to_plot = num_cols[:5]
-    
-    # Пытаемся найти колонку для цвета (целевую переменную), например 'Survived' или 'target'
-    color_col = None
-    if 'Survived' in df.columns: color_col = 'Survived'
-    elif 'target' in df.columns: color_col = 'target'
-    elif 'class' in df.columns: color_col = 'class'
-    
-    fig = px.scatter_matrix(df, dimensions=cols_to_plot, color=color_col,
-                            title="Pairplot (Первые 5 числовых признаков)",
-                            height=800) # Делаем повыше
-    fig.update_traces(diagonal_visible=False) # Убираем диагональ, чтобы не дублировать инфу
-    return fig
+    cols = [c for c in [x_col, y_col, color_col] if c]; d = df[cols].dropna()
+    if len(d)>5000: d = d.sample(5000)
+    xn, yn = pd.api.types.is_numeric_dtype(d[x_col]), pd.api.types.is_numeric_dtype(d[y_col])
+    if xn and yn: return px.scatter(d, x=x_col, y=y_col, color=color_col, trendline="ols" if not color_col else None, marginal_x="histogram", marginal_y="histogram", title=f"{y_col} vs {x_col}", opacity=0.7)
+    if (xn and not yn) or (not xn and yn): return px.box(d, x=x_col, y=y_col, color=color_col, title=f"Boxplot")
+    return px.imshow(pd.crosstab(d[x_col], d[y_col]), text_auto=True, aspect="auto", title="Heatmap")
+
+def create_dim_reduction_plot(res_df, hue_col=None):
+    return px.scatter(res_df, x='Component 1', y='Component 2', color=hue_col if hue_col in res_df.columns else None, title="Проекция (2D)", opacity=0.7, template="plotly_white")
+
+def create_scree_plot(var, n_95):
+    cum = np.cumsum(var); x = [f"PC{i+1}" for i in range(len(var))]
+    f = go.Figure()
+    f.add_trace(go.Bar(x=x, y=var, name='Individual'))
+    f.add_trace(go.Scatter(x=x, y=cum, name='Cumulative', mode='lines+markers'))
+    f.add_hline(y=0.95, line_dash="dash", line_color="green", annotation_text="95%")
+    if n_95 <= len(x): f.add_vline(x=n_95-1, line_dash="dash", line_color="green", annotation_text=f"{n_95} Comps")
+    f.update_layout(title="Scree Plot", height=350); return f
+
+def create_loadings_plot(load):
+    f = px.imshow(load[['PC1','PC2']].T, text_auto=".2f", aspect="auto", color_continuous_scale='RdBu_r', zmin=-1, zmax=1, title="PCA Loadings")
+    f.update_layout(height=350); return f
+
+def create_ts_plots(res):
+    if "error" in res: return px.line(title=res['error']), px.line()
+    f1 = make_subplots(rows=4, cols=1, shared_xaxes=True, subplot_titles=("Dynamics", "Trend", "Seasonal", "Resid"))
+    f1.add_trace(go.Scatter(x=res['original'].index, y=res['original'], name='Orig', opacity=0.5), row=1, col=1)
+    f1.add_trace(go.Scatter(x=res['rolling_mean'].index, y=res['rolling_mean'], name='Roll', line=dict(color='orange')), row=1, col=1)
+    f1.add_trace(go.Scatter(x=res['anomalies'].index, y=res['anomalies'], name='Anom', mode='markers', marker=dict(color='red', symbol='x')), row=1, col=1)
+    f1.add_trace(go.Scatter(x=res['trend'].index, y=res['trend'], name='Trend', line=dict(color='green')), row=2, col=1)
+    f1.add_trace(go.Scatter(x=res['seasonal'].index, y=res['seasonal'], name='Season', line=dict(color='purple')), row=3, col=1)
+    f1.add_trace(go.Scatter(x=res['resid'].index, y=res['resid'], name='Resid', mode='markers'), row=4, col=1)
+    f1.update_layout(height=800, title="STL Decomposition")
+    f2 = make_subplots(rows=1, cols=2, subplot_titles=("ACF", "PACF"))
+    f2.add_trace(go.Bar(y=res['acf'], name='ACF'), row=1, col=1)
+    f2.add_trace(go.Bar(y=res['pacf'], name='PACF'), row=1, col=2)
+    return f1, f2

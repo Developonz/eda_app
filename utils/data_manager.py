@@ -2,72 +2,114 @@ import base64
 import io
 import os
 import pandas as pd
+import numpy as np
 import uuid
-import shutil
+from utils.analyzer import get_outlier_details
 
-# Папка для кэширования файлов
 CACHE_DIR = 'data_cache'
-
-# Создаем папку, если её нет
-if not os.path.exists(CACHE_DIR):
-    os.makedirs(CACHE_DIR)
+if not os.path.exists(CACHE_DIR): os.makedirs(CACHE_DIR)
 
 def parse_upload_and_save(contents, filename):
-    """
-    1. Декодирует загруженный файл.
-    2. Читает его в Pandas DataFrame.
-    3. Сохраняет в формате Parquet (быстрее и легче CSV).
-    4. Возвращает путь к сохраненному файлу.
-    """
     content_type, content_string = contents.split(',')
     decoded = base64.b64decode(content_string)
-
     try:
-        if 'csv' in filename:
-            # Читаем CSV
-            df = pd.read_csv(io.StringIO(decoded.decode('utf-8')))
-        elif 'xls' in filename:
-            # На случай, если захотят Excel (нужен openpyxl)
-            df = pd.read_excel(io.BytesIO(decoded))
-        else:
-            return None, "Формат файла не поддерживается."
-
-        # Генерируем уникальное имя для сессии (чтобы файлы разных юзеров не путались)
-        # В реальном проекте старые файлы нужно чистить кроном
+        if 'csv' in filename.lower():
+            try: df = pd.read_csv(io.StringIO(decoded.decode('utf-8')), sep=None, engine='python')
+            except: df = pd.read_csv(io.StringIO(decoded.decode('cp1251')), sep=None, engine='python')
+        elif 'xls' in filename.lower(): df = pd.read_excel(io.BytesIO(decoded))
+        else: return None, "Формат не поддерживается"
+        
+        # Очистка имен колонок
+        df.columns = df.columns.str.strip()
+        
         file_id = str(uuid.uuid4())
         save_path = os.path.join(CACHE_DIR, f"{file_id}.parquet")
-        
-        # Сохраняем в Parquet (сохраняет типы данных и работает быстрее с большими файлами)
         df.to_parquet(save_path)
-
         return save_path, None
-
-    except Exception as e:
-        print(f"Error processing file: {e}")
-        return None, str(e)
+    except Exception as e: return None, str(e)
 
 def load_data(file_path):
-    """
-    Загружает DataFrame из Parquet файла по пути.
-    """
     if file_path and os.path.exists(file_path):
-        try:
-            return pd.read_parquet(file_path)
-        except Exception as e:
-            print(f"Error loading parquet: {e}")
-            return None
+        try: return pd.read_parquet(file_path)
+        except: return None
     return None
 
 def save_data(df, file_path):
-    """
-    Перезаписывает существующий Parquet файл новыми данными.
-    Используется после очистки выбросов.
-    """
     try:
-        if file_path and os.path.exists(file_path):
-            df.to_parquet(file_path)
-            return True
+        if file_path: df.to_parquet(file_path); return True
         return False
-    except Exception as e:
-        print(f"Error saving data: {e}")
-        return False
+    except: return False
+
+# --- МОДИФИКАЦИЯ ДАННЫХ ---
+
+def rename_column(df, old_name, new_name):
+    if old_name in df.columns and new_name: return df.rename(columns={old_name: new_name})
+    return df
+
+def change_column_type(df, col, new_type):
+    if col not in df.columns: return df, "Колонка не найдена"
+    try:
+        if new_type == 'int': df[col] = pd.to_numeric(df[col], errors='coerce').astype('Int64')
+        elif new_type == 'float': df[col] = pd.to_numeric(df[col], errors='coerce')
+        elif new_type == 'str': df[col] = df[col].astype(str)
+        elif new_type == 'datetime': df[col] = pd.to_datetime(df[col], errors='coerce')
+        elif new_type == 'bool':
+            if df[col].dtype == 'object': 
+                df[col] = df[col].map({'True':True,'False':False,'1':True,'0':False}).fillna(False).astype(bool)
+            else: 
+                df[col] = df[col].astype(bool)
+        return df, None
+    except Exception as e: return None, str(e)
+
+def drop_columns(df, cols):
+    if isinstance(cols, str): cols = [cols]
+    existing = [c for c in cols if c in df.columns]
+    if existing: return df.drop(columns=existing)
+    return df
+
+def remove_duplicates(df, subset_cols=None):
+    if not subset_cols: return df.drop_duplicates()
+    valid_cols = [c for c in subset_cols if c in df.columns]
+    if valid_cols: return df.drop_duplicates(subset=valid_cols)
+    return df
+
+def impute_missing_simple(df, col, strategy, fill_value=None):
+    if col not in df.columns: return df
+    if strategy == 'drop': return df.dropna(subset=[col])
+    if strategy == 'value': return df.fillna({col: fill_value})
+    
+    val = None
+    if strategy == 'mean' and pd.api.types.is_numeric_dtype(df[col]): val = df[col].mean()
+    elif strategy == 'median' and pd.api.types.is_numeric_dtype(df[col]): val = df[col].median()
+    elif strategy == 'mode': 
+        m = df[col].mode()
+        if not m.empty: val = m[0]
+        
+    if val is not None: return df.fillna({col: val})
+    return df
+
+def impute_missing_grouped(df, target_col, group_col, strategy):
+    if target_col not in df.columns or group_col not in df.columns: return df
+    
+    if strategy == 'mean': func = 'mean'
+    elif strategy == 'median': func = 'median'
+    elif strategy == 'mode': func = lambda x: x.mode().iloc[0] if not x.mode().empty else np.nan
+    else: return df
+    
+    filled = df.groupby(group_col)[target_col].transform(func)
+    df[target_col] = df[target_col].fillna(filled)
+    
+    # Fallback (если группа целиком пустая)
+    if df[target_col].isnull().sum() > 0:
+        if strategy == 'mean': df[target_col] = df[target_col].fillna(df[target_col].mean())
+        elif strategy == 'median': df[target_col] = df[target_col].fillna(df[target_col].median())
+        elif strategy == 'mode': 
+            m = df[target_col].mode()
+            if not m.empty: df[target_col] = df[target_col].fillna(m[0])
+    return df
+
+def remove_outliers(df, col, method='iqr', threshold=3):
+    details = get_outlier_details(df, col, method, float(threshold))
+    lower, upper = details['lower'], details['upper']
+    mask = ((df[col] >= lower) & (df[col] <= upper)) | df[col].isna()
+    return df[mask].copy()

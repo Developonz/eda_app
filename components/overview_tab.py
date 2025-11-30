@@ -1,86 +1,41 @@
 from dash import html, dcc, dash_table
 import dash_bootstrap_components as dbc
-import plotly.express as px
-from utils.analyzer import get_dataset_overview, get_variables_summary, generate_insights # <--- Добавили generate_insights
-from utils.visualizer import create_missing_matrix
-
-def render_kpi_card(title, value, color="primary"):
-    return dbc.Card(
-        [
-            dbc.CardHeader(title),
-            dbc.CardBody(html.H3(value, className="card-title", style={"fontWeight": "bold"})),
-        ],
-        color=color, inverse=True, style={"textAlign": "center", "boxShadow": "2px 2px 5px grey"}
-    )
-
-def render_insights_section(df):
-    """Строит список алертов на основе анализа"""
-    insights_data = generate_insights(df)
-    
-    alerts = []
-    for item in insights_data:
-        # Преобразуем level в цвет Bootstrap
-        color_map = {"danger": "danger", "warning": "warning", "info": "info", "success": "success"}
-        color = color_map.get(item['level'], "primary")
-        
-        alerts.append(
-            dbc.Alert(item['message'], color=color, className="mb-2", dismissable=True) # dismissable=True позволяет закрыть алерт крестиком
-        )
-    
-    return html.Div([
-        html.H4("💡 Автоматические инсайты", className="mb-3"),
-        html.Div(alerts)
-    ], className="mb-4 p-3 bg-light border rounded") # Добавили фон и рамку
+from utils.analyzer import get_dataset_overview, get_variables_summary, generate_quick_observations
 
 def render_overview_tab(df):
     metrics = get_dataset_overview(df)
     summary_df = get_variables_summary(df)
+    observations = generate_quick_observations(df)
     
-    # 1. KPI
-    kpi_row = dbc.Row([
-        dbc.Col(render_kpi_card("Строк", f"{metrics['rows']:,}", "info"), width=3),
-        dbc.Col(render_kpi_card("Столбцов", metrics['cols'], "primary"), width=3),
-        dbc.Col(render_kpi_card("Дубликатов", f"{metrics['duplicates']}", "warning"), width=3),
-        dbc.Col(render_kpi_card("Память", f"{metrics['memory_mb']} MB", "secondary"), width=3),
-    ], className="mb-4")
-    
-    # --- НОВЫЙ БЛОК: ИНСАЙТЫ ---
-    insights_row = dbc.Row([
-        dbc.Col(render_insights_section(df), width=12)
-    ])
-    
-    # 2. Таблица с примером данных
-    head_table = html.Div([
-        html.H5("Пример данных"),
-        dbc.Table.from_dataframe(df.head(), striped=True, bordered=True, hover=True, responsive=True)
-    ], className="mb-4")
+    def create_kpi(title, value, color, icon):
+        return dbc.Col(dbc.Card([dbc.CardBody([dbc.Row([
+            dbc.Col(html.I(className=icon), width=3, style={'fontSize': '2rem', 'color': color}),
+            dbc.Col([html.H4(value, className="mb-0"), html.Small(title, className="text-muted")], width=9)
+        ], align="center")])], className="shadow-sm h-100"), width=12, sm=6, md=4, lg=3, className="mb-3")
 
-    # 3. Графики пропусков
-    missing_df = summary_df[summary_df['Missing'] > 0].sort_values('Missing', ascending=True).tail(15)
-    if not missing_df.empty:
-        fig_missing_bar = px.bar(missing_df, x='Missing (%)', y='Column', orientation='h', 
-                             title='Процент пропусков', text='Missing (%)', color='Missing (%)', color_continuous_scale='Reds')
-    else:
-        fig_missing_bar = px.bar(title="Пропусков нет!")
+    kpi = dbc.Row([
+        create_kpi("Строк", f"{metrics['rows']:,}", "#0d6efd", "bi bi-table"),
+        create_kpi("Столбцов", metrics['cols'], "#0d6efd", "bi bi-columns"),
+        create_kpi("Дубликаты", metrics['duplicates'], "#ffc107" if metrics['duplicates'] > 0 else "#198754", "bi bi-files"),
+        create_kpi("Память", f"{metrics['memory_mb']} MB", "#6c757d", "bi bi-memory"),
+    ], className="mb-2")
 
-    fig_missing_matrix = create_missing_matrix(df)
+    obs = dbc.Card([dbc.CardHeader("💡 Быстрые наблюдения"), dbc.CardBody(html.Ul([html.Li(o) for o in observations], className="mb-0"))], className="mb-4 shadow-sm border-info")
 
-    graphs_row = dbc.Row([
-        dbc.Col(dcc.Graph(figure=fig_missing_bar), width=6),
-        dbc.Col(dcc.Graph(figure=fig_missing_matrix), width=6),
-    ], className="mb-4")
+    type_change = dbc.Card([dbc.CardHeader("🛠 Изменение типов"), dbc.CardBody([
+        dbc.Row([
+            dbc.Col([html.Label("Колонка"), dcc.Dropdown(id='ov-type-col', options=[{'label':c,'value':c} for c in df.columns])], width=4),
+            dbc.Col([html.Label("Новый тип"), dcc.Dropdown(id='ov-type-target', options=[{'label':k,'value':v} for k,v in [('Int','int'),('Float','float'),('String','str'),('Datetime','datetime'),('Bool','bool')]])], width=4),
+            dbc.Col([html.Label("Действие"), dbc.Button("Применить", id='btn-ov-type-apply', color="primary", className="w-100")], width=4)
+        ], align="end"), html.Div(id='ov-type-msg', className="mt-2 small")
+    ])], className="mb-4 shadow-sm")
 
-    # 4. Таблица переменных
-    table_row = html.Div([
-        html.H5("Словарь данных"),
-        dash_table.DataTable(
-            data=summary_df.to_dict('records'),
-            columns=[{"name": i, "id": i} for i in summary_df.columns],
-            sort_action="native", filter_action="native", page_size=10,
-            style_cell={'textAlign': 'left'},
-            style_header={'backgroundColor': 'rgb(230, 230, 230)', 'fontWeight': 'bold'}
-        )
-    ])
+    head = dbc.Card([dbc.CardHeader("Пример данных"), dbc.CardBody(dbc.Table.from_dataframe(df.head(), striped=True, bordered=True, hover=True, responsive=True))], className="mb-4 shadow-sm")
 
-    # Добавляем insights_row в возвращаемый Layout
-    return html.Div([kpi_row, insights_row, head_table, graphs_row, table_row])
+    dic = dbc.Card([dbc.CardHeader("Словарь"), dbc.CardBody([
+        dash_table.DataTable(data=summary_df.to_dict('records'), columns=[{"name": i, "id": i} for i in summary_df.columns],
+                             page_action='none', fixed_rows={'headers': True}, style_table={'height': '500px', 'overflowY': 'auto'},
+                             style_cell={'textAlign': 'left', 'padding': '10px'}, style_header={'backgroundColor': '#f8f9fa', 'fontWeight': 'bold'})
+    ])], className="mb-4 shadow-sm")
+
+    return html.Div([kpi, obs, type_change, head, dic])

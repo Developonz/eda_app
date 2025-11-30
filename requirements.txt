@@ -1,0 +1,10 @@
+dash
+dash-bootstrap-components
+pandas
+numpy
+plotly
+scikit-learn
+statsmodels
+scipy
+openpyxl
+pyarrow

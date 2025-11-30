@@ -1,231 +1,210 @@
 import pandas as pd
 import numpy as np
-from statsmodels.stats.outliers_influence import variance_inflation_factor
 from scipy import stats
+from sklearn.decomposition import PCA
+from sklearn.manifold import TSNE
+from sklearn.preprocessing import StandardScaler
+from statsmodels.tsa.seasonal import seasonal_decompose
+from statsmodels.tsa.stattools import adfuller, acf, pacf
 
+# --- BASICS ---
 def get_dataset_overview(df):
-    """
-    Возвращает словарь с ключевыми метриками датасета.
-    """
-    # Память в МБ
-    memory_usage = df.memory_usage(deep=True).sum() / 1024 ** 2
-    
-    # Дубликаты
-    duplicates = df.duplicated().sum()
-    
     return {
-        "rows": df.shape[0],
-        "cols": df.shape[1],
-        "duplicates": duplicates,
-        "duplicates_pct": round((duplicates / df.shape[0]) * 100, 2),
-        "memory_mb": round(memory_usage, 2)
+        "rows": df.shape[0], "cols": df.shape[1],
+        "duplicates": df.duplicated().sum(),
+        "memory_mb": round(df.memory_usage(deep=True).sum() / 1024**2, 2)
     }
 
 def get_variables_summary(df):
-    """
-    Создает сводную таблицу по всем колонкам:
-    - Имя
-    - Тип данных
-    - Количество пропусков (%)
-    - Количество уникальных значений
-    """
-    summary_data = []
-    
+    summary = []
     for col in df.columns:
-        # Определение типа
-        dtype = str(df[col].dtype)
-        
-        # Пропуски
-        missing = df[col].isnull().sum()
-        missing_pct = round((missing / len(df)) * 100, 1)
-        
-        # Уникальные
-        unique = df[col].nunique()
-        
-        summary_data.append({
+        summary.append({
             "Column": col,
-            "Type": dtype,
-            "Missing": missing,
-            "Missing (%)": missing_pct,
-            "Unique": unique
+            "Type": str(df[col].dtype),
+            "Missing": df[col].isnull().sum(),
+            "Missing (%)": round(df[col].isnull().mean() * 100, 1),
+            "Unique": df[col].nunique()
         })
-        
-    return pd.DataFrame(summary_data)
+    return pd.DataFrame(summary)
 
+def generate_quick_observations(df):
+    obs = []
+    const_cols = [c for c in df.columns if df[c].nunique() <= 1]
+    if const_cols: obs.append(f"🛑 Константные колонки: {', '.join(const_cols[:3])}...")
+    empty_cols = [c for c in df.columns if df[c].isnull().mean() > 0.95]
+    if empty_cols: obs.append(f"⚠️ Почти пустые колонки (>95%): {', '.join(empty_cols[:3])}...")
+    id_like = [c for c in df.select_dtypes(include=['object','int']).columns if df[c].nunique() > len(df)*0.98 and len(df)>100]
+    if id_like: obs.append(f"🔑 Похожи на ID: {', '.join(id_like[:3])}...")
+    if not obs: obs.append("✅ Явных структурных аномалий не найдено.")
+    return obs
 
-def get_outlier_details(df, col):
-    """
-    Считает границы выбросов по методу IQR (Interquartile Range).
-    Возвращает: количество выбросов, границы (lower, upper), процент от всего датасета.
-    """
-    # Удаляем NaN для расчета
+# --- OUTLIERS ---
+def get_outlier_details(df, col, method='iqr', threshold=3):
     series = df[col].dropna()
+    if len(series) == 0: return {"count": 0, "pct": 0, "lower": 0, "upper": 0}
     
-    q1 = series.quantile(0.25)
-    q3 = series.quantile(0.75)
-    iqr = q3 - q1
-    
-    lower_bound = q1 - 1.5 * iqr
-    upper_bound = q3 + 1.5 * iqr
-    
-    # Находим выбросы
-    outliers = series[(series < lower_bound) | (series > upper_bound)]
-    count = len(outliers)
-    pct = round((count / len(df)) * 100, 2)
-    
-    return {
-        "count": count,
-        "pct": pct,
-        "lower": round(lower_bound, 2),
-        "upper": round(upper_bound, 2),
-        "iqr": round(iqr, 2)
-    }
+    if method == 'iqr':
+        q1, q3 = series.quantile(0.25), series.quantile(0.75)
+        iqr = q3 - q1
+        lower, upper = q1 - 1.5 * iqr, q3 + 1.5 * iqr
+        outliers = series[(series < lower) | (series > upper)]
+    elif method == 'zscore':
+        z_scores = np.abs(stats.zscore(series))
+        outliers = series[z_scores > threshold]
+        mean, std = series.mean(), series.std()
+        lower, upper = mean - threshold*std, mean + threshold*std
+    else:
+        return {"count": 0, "pct": 0, "lower": 0, "upper": 0}
 
-def remove_outliers_iqr(df, col):
-    """
-    Удаляет строки, содержащие выбросы в указанной колонке.
-    """
-    details = get_outlier_details(df, col)
-    lower = details['lower']
-    upper = details['upper']
-    
-    # Фильтруем (оставляем нормальные значения + NaN, так как NaN это не выбросы в этом контексте)
-    # Используем fillna для логического условия, чтобы не потерять пустые строки
-    mask = (df[col] >= lower) & (df[col] <= upper)
-    # Также оставляем строки, где само значение NaN (их чистить нужно отдельно)
-    mask = mask | df[col].isna()
-    
-    df_clean = df[mask].copy()
-    return df_clean
-
-def generate_insights(df):
-    """
-    Анализирует датафрейм и генерирует список текстовых инсайтов.
-    Возвращает список словарей: {'message': str, 'level': str (info/warning/danger)}
-    """
-    insights = []
-    
-    # 1. Проверка пропусков (Missing Values)
-    missing_series = df.isnull().mean()
-    high_missing = missing_series[missing_series > 0.5] # Больше 50%
-    if not high_missing.empty:
-        for col, pct in high_missing.items():
-            insights.append({
-                "message": f"⚠️ В столбце '{col}' пропущено {round(pct*100, 1)}% значений. Рекомендуется удалить столбец.",
-                "level": "danger"
-            })
-    
-    moderate_missing = missing_series[(missing_series > 0.05) & (missing_series <= 0.5)]
-    if not moderate_missing.empty:
-        for col, pct in moderate_missing.items():
-            insights.append({
-                "message": f"📝 Столбец '{col}' содержит {round(pct*100, 1)}% пропусков. Требуется заполнение (imputation).",
-                "level": "warning"
-            })
-
-    # 2. Проверка дубликатов
-    dup_count = df.duplicated().sum()
-    if dup_count > 0:
-         insights.append({
-                "message": f"♻️ Обнаружено {dup_count} полных дубликатов строк.",
-                "level": "warning"
-            })
-
-    # 3. Корреляции (только для числовых)
-    numeric_df = df.select_dtypes(include=['number'])
-    if numeric_df.shape[1] > 1:
-        corr_matrix = numeric_df.corr().abs()
-        
-        # Проходим по верхнему треугольнику матрицы, чтобы не дублировать пары
-        # и не брать диагональ (где корреляция всегда 1)
-        cols = corr_matrix.columns
-        for i in range(len(cols)):
-            for j in range(i+1, len(cols)):
-                val = corr_matrix.iloc[i, j]
-                if val > 0.85:
-                    insights.append({
-                        "message": f"🔗 Очень сильная корреляция ({round(val, 2)}) между '{cols[i]}' и '{cols[j]}'. Возможна мультиколлинеарность.",
-                        "level": "info"
-                    })
-    
-    # 4. Константные колонки (одно значение)
-    for col in df.columns:
-        if df[col].nunique() == 1:
-            insights.append({
-                "message": f"🛑 Столбец '{col}' содержит только одно значение. Он не несет информации.",
-                "level": "danger"
-            })
-
-    # 5. Дисбаланс классов (для категориальных с малым числом уник. значений)
-    cat_cols = df.select_dtypes(include=['object', 'category']).columns
-    for col in cat_cols:
-        if df[col].nunique() < 5: # Если мало категорий (напр. Пол, Класс)
-            top_freq = df[col].value_counts(normalize=True).iloc[0]
-            if top_freq > 0.90:
-                insights.append({
-                    "message": f"⚖️ Сильный дисбаланс в столбце '{col}': доминирующая категория занимает {round(top_freq*100)}%.",
-                    "level": "warning"
-                })
-
-    # Если ничего критичного не нашли
-    if not insights:
-        insights.append({
-            "message": "✅ Данные выглядят чистыми. Критических аномалий не обнаружено.",
-            "level": "success"
-        })
-        
-    return insights
-
-
-def calculate_vif(df):
-    """
-    Рассчитывает Variance Inflation Factor (VIF) для проверки мультиколлинеарности.
-    """
-    # Берем только числа и удаляем NaN (VIF не работает с NaN)
-    df_numeric = df.select_dtypes(include=['number']).dropna()
-    
-    # Если колонок меньше 2, мультиколлинеарность считать нет смысла
-    if df_numeric.shape[1] < 2:
-        return pd.DataFrame()
-
-    # VIF требует константу, но для грубой оценки в EDA можно считать напрямую
-    # Если будет ошибка (Singular matrix), значит корреляция идеальная (1.0)
-    try:
-        vif_data = pd.DataFrame()
-        vif_data["Feature"] = df_numeric.columns
-        vif_data["VIF"] = [variance_inflation_factor(df_numeric.values, i) 
-                           for i in range(len(df_numeric.columns))]
-        
-        # Сортируем: чем выше VIF, тем хуже
-        vif_data = vif_data.sort_values(by="VIF", ascending=False)
-        return vif_data
-    except Exception as e:
-        print(f"VIF Error: {e}")
-        return pd.DataFrame() # Пустой, если ошибка
+    return {"count": len(outliers), "pct": round(len(outliers)/len(df)*100, 2), "lower": round(lower, 2), "upper": round(upper, 2)}
 
 def check_normality(df, col):
-    """
-    Проверяет гипотезу о нормальном распределении.
-    Использует D’Agostino’s K^2 Test.
-    H0: Выборка имеет гауссовское распределение.
-    """
     data = df[col].dropna()
-    
-    # Тест требует хотя бы 8 значений
-    if len(data) < 8:
-        return {"p_value": 0, "is_normal": False, "message": "Мало данных"}
+    if len(data) < 8 or data.nunique() <= 1: return {"is_normal": False, "p": 0, "msg": "Мало данных"}
+    try:
+        stat, p = stats.normaltest(data)
+        return {"is_normal": p > 0.05, "p": round(p, 5), "msg": "Нормальное" if p > 0.05 else "Не нормальное"}
+    except: return {"is_normal": False, "p": 0, "msg": "Ошибка"}
 
-    stat, p = stats.normaltest(data)
+def get_nullity_correlation(df):
+    cols_with_missing = [c for c in df.columns if df[c].isnull().sum() > 0 and df[c].isnull().sum() < len(df)]
+    if len(cols_with_missing) < 2: return pd.DataFrame()
+    return df[cols_with_missing].isnull().corr()
+
+# --- TARGET & STATS (FIXED) ---
+def get_top_correlations(df, target_col, n=10):
+    num_df = df.select_dtypes(include=['number'])
+    if target_col not in num_df.columns or num_df.shape[1] < 2: 
+        return pd.DataFrame(columns=['Feature', 'Correlation'])
+    corr = num_df.corrwith(num_df[target_col]).abs().sort_values(ascending=False)
+    corr = corr.drop(labels=[target_col], errors='ignore').head(n).reset_index()
+    if corr.empty: return pd.DataFrame(columns=['Feature', 'Correlation'])
+    corr.columns = ['Feature', 'Correlation']
+    return corr
+
+def calculate_stat_inference(df, x_col, y_col):
+    # 1. Проверка на идентичность
+    if x_col == y_col:
+        return {"test": "Идентичность", "stat": 1.0, "p": 0.0, "msg": "Переменные совпадают", "sig": True}
+
+    # 2. Безопасный отбор колонок (чтобы не дублировать, если имена вдруг совпадут в logic flow)
+    cols = list(set([x_col, y_col]))
+    df_clean = df[cols].dropna()
     
-    # Уровень значимости 0.05
-    alpha = 0.05
-    is_normal = p > alpha
+    if len(df_clean) < 5: return {"test": "N/A", "p": 1.0, "msg": "Мало данных", "sig": False}
+
+    is_x_num = pd.api.types.is_numeric_dtype(df_clean[x_col])
+    is_y_num = pd.api.types.is_numeric_dtype(df_clean[y_col])
+
+    # Num vs Num -> Pearson
+    if is_x_num and is_y_num:
+        r, p = stats.pearsonr(df_clean[x_col], df_clean[y_col])
+        return {"test": "Pearson", "stat": round(r, 3), "p": round(p, 5), "msg": "Линейная связь" if p < 0.05 else "Связь не значима", "sig": p < 0.05}
+
+    # Cat vs Num -> ANOVA/T-test
+    cat, num = (x_col, y_col) if not is_x_num else (y_col, x_col)
     
-    message = "Распределение вероятно нормальное (Gaussian)" if is_normal else "Распределение не нормальное"
+    # Группировка
+    groups = [group[num].values for name, group in df_clean.groupby(cat)]
     
-    return {
-        "statistic": round(stat, 3),
-        "p_value": round(p, 5), # Округляем до 5 знаков
-        "is_normal": is_normal,
-        "message": message
-    }
+    if len(groups) < 2: return {"test": "Error", "p": 1, "msg": "Меньше 2 групп", "sig": False}
+    
+    if len(groups) == 2:
+        stat, p = stats.ttest_ind(groups[0], groups[1], equal_var=False)
+        test_name = "T-test"
+    else:
+        stat, p = stats.f_oneway(*groups)
+        test_name = "ANOVA"
+        
+    return {"test": test_name, "stat": round(stat, 3), "p": round(p, 5), "msg": "Различия значимы" if p < 0.05 else "Случайны", "sig": p < 0.05}
+
+# --- MULTIDIMENSIONAL ---
+def perform_dim_reduction(df, method='PCA', hue_col=None):
+    num_df = df.select_dtypes(include=['number'])
+    num_df_filled = num_df.fillna(num_df.mean())
+    if num_df_filled.shape[1] < 2: return {"error": "Нужно минимум 2 числовые колонки"}, "Ошибка"
+
+    scaler = StandardScaler()
+    X_scaled = scaler.fit_transform(num_df_filled)
+    
+    result = {}
+    indices = np.arange(len(X_scaled))
+    msg = f"{method}: Все данные"
+
+    if method == 'PCA':
+        model = PCA(n_components=None)
+        X_pca = model.fit_transform(X_scaled)
+        
+        explained = model.explained_variance_ratio_
+        cumulative = np.cumsum(explained)
+        n_95 = np.argmax(cumulative >= 0.95) + 1
+        
+        res_coords = X_pca[:, :2]
+        
+        loads = pd.DataFrame(model.components_[:2, :].T, columns=['PC1', 'PC2'], index=num_df.columns)
+        loads['Imp'] = loads.abs().sum(axis=1)
+        loads = loads.sort_values('Imp', ascending=False).head(10)
+        
+        result['explained_variance'] = explained
+        result['n_95'] = n_95
+        result['n_features'] = X_scaled.shape[1]
+        result['loadings'] = loads
+        msg = f"PCA: 95% инфо в {n_95} компонентах (из {X_scaled.shape[1]})"
+
+    elif method == 't-SNE':
+        limit = 1000
+        if len(X_scaled) > limit:
+            indices = np.random.choice(len(X_scaled), limit, replace=False)
+            X_scaled = X_scaled[indices]
+            msg = "t-SNE (Семпл 1000 точек)"
+        model = TSNE(n_components=2, perplexity=30, random_state=42)
+        res_coords = model.fit_transform(X_scaled)
+    
+    res_df = pd.DataFrame(res_coords[:, :2], columns=['Component 1', 'Component 2'], index=df.index[indices])
+    if hue_col and hue_col in df.columns:
+        res_df[hue_col] = df.loc[res_df.index, hue_col]
+        
+    result['df'] = res_df
+    result['msg'] = msg
+    return result, msg
+
+# --- TIME SERIES ---
+def analyze_time_series_deep(df, date_col, val_col, freq='D', window=7):
+    ts = df.copy()
+    try: ts[date_col] = pd.to_datetime(ts[date_col])
+    except: return {"error": "Ошибка даты"}
+    ts = ts.set_index(date_col).sort_index()
+    period = None
+
+    if freq == 'ORIG':
+        y = ts[val_col].groupby(level=0).mean()
+        if len(y) > 2:
+            diff_sec = y.index.to_series().diff().median().total_seconds()
+            if 3500 <= diff_sec <= 3700: period = 24
+            elif 86000 <= diff_sec <= 87000: period = 7
+            elif 28*24*3600 <= diff_sec <= 32*24*3600: period = 12
+            else: period = 2
+        else: return {"error": "Мало данных"}
+    else:
+        y = ts[val_col].resample(freq).mean()
+        if freq == 'D': period = 7
+        elif freq == 'W': period = 52
+        elif freq == 'ME' or freq == 'M': period = 12
+        elif freq == 'QE' or freq == 'Q': period = 4
+    
+    y = y.ffill().bfill()
+    if len(y) < window * 2: return {"error": "Мало данных для окна"}
+
+    rm = y.rolling(window=window).mean()
+    try: res = seasonal_decompose(y, model='additive', period=period)
+    except Exception as e: return {"error": f"Ошибка декомпозиции: {str(e)}"}
+    
+    resid = res.resid.dropna()
+    anom = y.loc[resid[np.abs(resid) > 3 * resid.std()].index] if not resid.empty else pd.Series()
+    
+    try: adf = adfuller(y.dropna()); is_stat = adf[1] < 0.05
+    except: adf, is_stat = [0, 1], False
+    try: lacf = acf(y.dropna(), nlags=min(40, len(y)//2)); lpacf = pacf(y.dropna(), nlags=min(40, len(y)//2))
+    except: lacf, lpacf = [], []
+        
+    return {"original": y, "rolling_mean": rm, "anomalies": anom, "trend": res.trend, "seasonal": res.seasonal, "resid": res.resid, "adf": {"p": round(adf[1], 4), "is_stat": is_stat}, "acf": lacf, "pacf": lpacf}
