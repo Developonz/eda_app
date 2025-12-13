@@ -19,9 +19,7 @@ def parse_upload_and_save(contents, filename):
         elif 'xls' in filename.lower(): df = pd.read_excel(io.BytesIO(decoded))
         else: return None, "Формат не поддерживается"
         
-        # Очистка имен колонок
         df.columns = df.columns.str.strip()
-        
         file_id = str(uuid.uuid4())
         save_path = os.path.join(CACHE_DIR, f"{file_id}.parquet")
         df.to_parquet(save_path)
@@ -90,16 +88,12 @@ def impute_missing_simple(df, col, strategy, fill_value=None):
 
 def impute_missing_grouped(df, target_col, group_col, strategy):
     if target_col not in df.columns or group_col not in df.columns: return df
-    
     if strategy == 'mean': func = 'mean'
     elif strategy == 'median': func = 'median'
     elif strategy == 'mode': func = lambda x: x.mode().iloc[0] if not x.mode().empty else np.nan
     else: return df
-    
     filled = df.groupby(group_col)[target_col].transform(func)
     df[target_col] = df[target_col].fillna(filled)
-    
-    # Fallback (если группа целиком пустая)
     if df[target_col].isnull().sum() > 0:
         if strategy == 'mean': df[target_col] = df[target_col].fillna(df[target_col].mean())
         elif strategy == 'median': df[target_col] = df[target_col].fillna(df[target_col].median())
@@ -108,8 +102,33 @@ def impute_missing_grouped(df, target_col, group_col, strategy):
             if not m.empty: df[target_col] = df[target_col].fillna(m[0])
     return df
 
-def remove_outliers(df, col, method='iqr', threshold=3):
+# --- OUTLIER HANDLING (UPDATED) ---
+def handle_outliers(df, col, method='iqr', threshold=3, action='drop'):
+    # Сначала ищем выбросы (используем ту же логику, что в analyzer)
     details = get_outlier_details(df, col, method, float(threshold))
-    lower, upper = details['lower'], details['upper']
-    mask = ((df[col] >= lower) & (df[col] <= upper)) | df[col].isna()
-    return df[mask].copy()
+    mask = details['mask']
+    
+    if not mask.any(): return df
+    
+    if action == 'drop':
+        # Удаляем строки, где mask == True
+        return df[~mask].copy()
+    
+    elif action == 'clip':
+        # Винзоризация: заменяем на границы
+        lower, upper = details['lower'], details['upper']
+        df[col] = df[col].clip(lower=lower, upper=upper)
+        return df
+        
+    elif action == 'median':
+        # Заменяем медианой "нормальных" данных
+        normal_median = df.loc[~mask, col].median()
+        df.loc[mask, col] = normal_median
+        return df
+        
+    elif action == 'nan':
+        # Ставим NaN
+        df.loc[mask, col] = np.nan
+        return df
+        
+    return df

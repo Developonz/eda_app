@@ -1,14 +1,14 @@
 import dash
-from dash import dcc, html, Input, Output, State, ctx
+from dash import dcc, html, Input, Output, State, ctx, dash_table
 import dash_bootstrap_components as dbc
 import pandas as pd
 import plotly.express as px
 import numpy as np
 
 # IMPORTS
-from utils.data_manager import (parse_upload_and_save, load_data, save_data, rename_column, drop_columns, change_column_type, impute_missing_simple, impute_missing_grouped, remove_duplicates, remove_outliers)
-from utils.analyzer import (get_outlier_details, check_normality, get_top_correlations, perform_dim_reduction, analyze_time_series_deep, calculate_stat_inference)
-from utils.visualizer import (create_numeric_plots_detailed, create_categorical_plots_detailed, create_target_corr_plot, create_dim_reduction_plot, create_ts_plots, create_bivariate_plot, create_scree_plot, create_loadings_plot, create_global_correlation_plot)
+from utils.data_manager import (parse_upload_and_save, load_data, save_data, rename_column, drop_columns, change_column_type, impute_missing_simple, impute_missing_grouped, remove_duplicates, handle_outliers)
+from utils.analyzer import (get_outlier_details, check_normality, get_top_correlations, perform_dim_reduction, analyze_time_series_deep, calculate_stat_inference, scan_stationarity_batch)
+from utils.visualizer import (create_numeric_plots_detailed, create_categorical_plots_detailed, create_target_corr_plot, create_dim_reduction_plot, create_ts_plots, create_bivariate_plot, create_scree_plot, create_loadings_plot, create_global_correlation_plot, create_outlier_plots)
 
 # COMPONENTS
 from components.overview_tab import render_overview_tab
@@ -34,7 +34,7 @@ app.layout = html.Div([
         dbc.Card([dbc.CardHeader(dcc.Tabs(id='tabs', value='tab-overview', children=[
             dcc.Tab(label='📊 Обзор', value='tab-overview'), dcc.Tab(label='🛠 Качество данных', value='tab-quality'),
             dcc.Tab(label='📈 Распределения', value='tab-uni'), dcc.Tab(label='🎯 Целевой анализ', value='tab-target'),
-            dcc.Tab(label='🧬 Корреляции и ML', value='tab-multi'), dcc.Tab(label='⏳ Временные ряды', value='tab-ts')
+            dcc.Tab(label='🧬 Корреляции', value='tab-multi'), dcc.Tab(label='⏳ Временные ряды', value='tab-ts')
         ])), dbc.CardBody(html.Div(id='tab-content'))], className="shadow-sm")
     ], fluid=True, className="mb-5")
 ])
@@ -72,8 +72,11 @@ def change_dtype(n, p, s, c, t):
     if e: return dash.no_update, dbc.Alert(e, color="danger")
     save_data(df, p); return s+1, dbc.Alert("Успешно", color="success")
 
-@app.callback([Output('update-signal', 'data'), Output('upload-msg', 'children', allow_duplicate=True), Output('upload-msg', 'is_open', allow_duplicate=True)], [Input('btn-rename', 'n_clicks'), Input('btn-drop', 'n_clicks'), Input('btn-dedup', 'n_clicks'), Input('btn-imp-s', 'n_clicks'), Input('btn-imp-g', 'n_clicks'), Input('btn-out-rem', 'n_clicks')], [State('file-path', 'data'), State('update-signal', 'data'), State('mgmt-rename-col', 'value'), State('mgmt-new-name', 'value'), State('mgmt-drop-col', 'value'), State('dup-cols', 'value'), State('imp-s-col', 'value'), State('imp-s-strat', 'value'), State('imp-s-val', 'value'), State('imp-g-tgt', 'value'), State('imp-g-by', 'value'), State('imp-g-st', 'value'), State('out-col', 'value'), State('out-method', 'value'), State('out-threshold', 'value')], prevent_initial_call=True)
-def manage_data(b1,b2,b3,b4,b5,b6, p, s, ren_o, ren_n, drop_c, dup_c, is_c, is_st, is_v, ig_t, ig_b, ig_st, oc, om, ot):
+@app.callback([Output('update-signal', 'data'), Output('upload-msg', 'children', allow_duplicate=True), Output('upload-msg', 'is_open', allow_duplicate=True)], 
+              [Input('btn-rename', 'n_clicks'), Input('btn-drop', 'n_clicks'), Input('btn-dedup', 'n_clicks'), Input('btn-imp-s', 'n_clicks'), Input('btn-imp-g', 'n_clicks'), Input('btn-out-apply', 'n_clicks')], 
+              [State('file-path', 'data'), State('update-signal', 'data'), State('mgmt-rename-col', 'value'), State('mgmt-new-name', 'value'), State('mgmt-drop-col', 'value'), State('dup-cols', 'value'), State('imp-s-col', 'value'), State('imp-s-strat', 'value'), State('imp-s-val', 'value'), State('imp-g-tgt', 'value'), State('imp-g-by', 'value'), State('imp-g-st', 'value'), 
+               State('out-col', 'value'), State('out-method', 'value'), State('out-threshold', 'value'), State('out-action', 'value')], prevent_initial_call=True)
+def manage_data(b1,b2,b3,b4,b5,b6, p, s, ren_o, ren_n, drop_c, dup_c, is_c, is_st, is_v, ig_t, ig_b, ig_st, oc, om, ot, oa):
     df = load_data(p); tid = ctx.triggered_id; msg = "OK"
     try:
         if tid == 'btn-rename': df = rename_column(df, ren_o, ren_n)
@@ -81,20 +84,41 @@ def manage_data(b1,b2,b3,b4,b5,b6, p, s, ren_o, ren_n, drop_c, dup_c, is_c, is_s
         elif tid == 'btn-dedup': df = remove_duplicates(df, dup_c)
         elif tid == 'btn-imp-s': df = impute_missing_simple(df, is_c, is_st, is_v)
         elif tid == 'btn-imp-g': df = impute_missing_grouped(df, ig_t, ig_b, ig_st)
-        elif tid == 'btn-out-rem': df = remove_outliers(df, oc, om, ot)
+        elif tid == 'btn-out-apply': df = handle_outliers(df, oc, om, ot, oa)
         save_data(df, p); return s+1, msg, True
     except Exception as e: return dash.no_update, str(e), True
 
 @app.callback(Output('imp-s-val', 'disabled'), Input('imp-s-strat', 'value'))
 def toggle_imp(v): return v != 'value'
 
-@app.callback([Output('out-stats', 'children'), Output('out-graph', 'figure')], [Input('out-col', 'value'), Input('out-method', 'value'), Input('out-threshold', 'value'), Input('file-path', 'data'), Input('update-signal', 'data')])
-def update_out(c, m, t, p, s):
-    if not c or not p: return "", {}
-    st = get_outlier_details(load_data(p), c, m, float(t) if t else 3.0)
-    fig = px.box(load_data(p), y=c, points="outliers")
-    if st['lower'] is not None: fig.add_hline(y=st['upper'], line_color="red"); fig.add_hline(y=st['lower'], line_color="red")
-    return f"Найдено: {st['count']} ({st['pct']}%)", fig
+# --- OUTLIER DIAGNOSTICS CALLBACKS (MERGED) ---
+@app.callback([Output('out-stats', 'children'), Output('out-graph', 'figure'), 
+               Output('out-table-preview', 'data'), Output('out-table-preview', 'columns'), Output('out-table-preview', 'style_data_conditional')],
+              [Input('out-col', 'value'), Input('out-method', 'value'), Input('out-threshold', 'value'), Input('file-path', 'data'), Input('update-signal', 'data')])
+def update_out_viz(c, m, t, p, s):
+    if not c or not p: return "", {}, [], [], []
+    df = load_data(p)
+    if not pd.api.types.is_numeric_dtype(df[c]): return "Только числовые!", {}, [], [], []
+    
+    # 1. Считаем статистику и маску
+    st = get_outlier_details(df, c, m, float(t) if t else 3.0)
+    
+    # 2. Генерируем графики
+    fig = create_outlier_plots(df, c, st['mask'], st['lower'], st['upper'])
+    
+    # 3. Готовим таблицу
+    outliers_df = df[st['mask']].head(50)
+    if c in outliers_df.columns:
+        cols_order = [c] + [col for col in outliers_df.columns if col != c]
+        outliers_df = outliers_df[cols_order]
+        
+    cols = [{"name": i, "id": i} for i in outliers_df.columns]
+    style_cond = [{'if': {'column_id': c}, 'backgroundColor': '#ffe6e6', 'color': 'black', 'fontWeight': 'bold'}]
+    
+    stats_msg = f"Найдено: {st['count']} ({st['pct']}%) | Границы: [{st['lower']}, {st['upper']}]"
+    
+    return stats_msg, fig, outliers_df.to_dict('records'), cols, style_cond
+# -------------------------------------
 
 @app.callback(Output('uni-content', 'children'), [Input('uni-col', 'value'), Input('uni-log-switch', 'value')], [State('file-path', 'data')])
 def update_uni(c, l, p):
@@ -122,7 +146,6 @@ def update_target(y, x, color, p):
         stats_card = dbc.Card([dbc.CardHeader(f"Тест: {res['test']}"), dbc.CardBody([html.H5(res['msg'], className="text-success" if res['sig'] else "text-danger"), html.P(f"Stat: {res['stat']} | p: {res['p']}")])], color="light", outline=True)
     return mini, main, stats_card
 
-# 7. MULTI (SPLIT CALLBACKS)
 @app.callback(Output('global-corr-graph', 'figure'), [Input('tabs', 'value')], [State('file-path', 'data')])
 def update_global_heatmap(tab, p):
     if tab != 'tab-multi' or not p: return {}
@@ -135,25 +158,34 @@ def run_projection(n, m, h, p):
     if 'error' in res: return dbc.Alert(msg, color="danger")
     fig = create_dim_reduction_plot(res['df'], h)
     det = html.Div()
-    
-    # Алерт показываем ТОЛЬКО если это не PCA (в PCA вся инфа в карточке внизу)
     top_alert = dbc.Alert(msg, color="info") if m != 'PCA' else html.Div()
-
     if m == 'PCA': 
         det = dbc.Row([dbc.Col(dcc.Graph(figure=create_scree_plot(res['explained_variance'], res['n_95'])), width=6), dbc.Col(dcc.Graph(figure=create_loadings_plot(res['loadings'])), width=6)])
         det.children.insert(0, dbc.Card([dbc.CardHeader("PCA Insight"), dbc.CardBody([html.H4(f"{res['n_95']} Comps for 95%"), html.Small(msg)])], className="mb-3"))
-        
     return html.Div([top_alert, dcc.Graph(figure=fig, style={'height':'600px'}), det])
 
-@app.callback(Output('ts-res-area', 'children'), [Input('btn-ts-run', 'n_clicks')], [State('ts-date', 'value'), State('ts-val', 'value'), State('ts-freq', 'value'), State('ts-window', 'value'), State('file-path', 'data')])
-def run_ts(n, d, v, f, w, p):
+@app.callback([Output('ts-scan-table', 'data'), Output('ts-scan-table', 'columns')],
+              [Input('btn-ts-scan', 'n_clicks')], [State('ts-scan-date', 'value'), State('ts-scan-freq', 'value'), State('file-path', 'data')])
+def update_ts_scanner(n, date_col, freq, p):
+    if not n or not date_col: return [], []
+    df = load_data(p)
+    report = scan_stationarity_batch(df, date_col, freq if freq else 'ORIG')
+    cols = [{"name": i, "id": i} for i in report.columns]
+    return report.to_dict('records'), cols
+
+@app.callback(Output('ts-res-area', 'children'), 
+              [Input('btn-ts-run', 'n_clicks')], 
+              [State('ts-date', 'value'), State('ts-val', 'value'), State('ts-freq', 'value'), State('ts-window', 'value'), 
+               State('ts-diff', 'value'), State('file-path', 'data')])
+def run_ts(n, d, v, f, w, diff, p):
     if not n: return html.Div()
-    res = analyze_time_series_deep(load_data(p), d, v, f, int(w))
+    res = analyze_time_series_deep(load_data(p), d, v, f, int(w), int(diff) if diff else 0)
     if "error" in res: return dbc.Alert(res['error'], color="danger")
     f1, f2 = create_ts_plots(res)
     adf = res['adf']
     stat_res = "✅ Стационарен" if adf['is_stat'] else "⚠️ Не стационарен"
-    return html.Div([dbc.Alert([html.Strong(stat_res), f" (p={adf['p']})"], color="success" if adf['is_stat'] else "warning"), dcc.Graph(figure=f1), html.Hr(), dcc.Graph(figure=f2)])
+    diff_msg = f" (Diff Order: {diff})" if diff and diff > 0 else ""
+    return html.Div([dbc.Alert([html.Strong(stat_res), f" (p={adf['p']}){diff_msg}"], color="success" if adf['is_stat'] else "warning"), dcc.Graph(figure=f1), html.Hr(), dcc.Graph(figure=f2)])
 
 if __name__ == '__main__':
     app.run(debug=True)

@@ -35,45 +35,72 @@ def create_missing_bar(df):
 
 def create_missing_matrix(df):
     d = df.sample(min(2000, len(df))) if len(df)>2000 else df
-    f = px.imshow(d.isnull(), aspect="auto", color_continuous_scale=[[0,'black'],[1,'#f1c40f']], title="Missing Matrix")
+    f = px.imshow(d.isnull(), aspect="auto", color_continuous_scale=[[0,'black'],[1,'#f1c40f']], title="Матрица пропусков (сэмпл)")
     f.update_yaxes(visible=False); return f
 
 def create_nullity_heatmap(corr):
     if corr.empty: return px.imshow([[0]], title="No Data")
     return px.imshow(corr, text_auto=".2f", aspect="auto", color_continuous_scale='RdBu_r', zmin=-1, zmax=1, title="Nullity Correlation")
 
+# --- OUTLIER PLOTS (MODIFIED) ---
+def create_outlier_plots(df, col, mask, lower, upper):
+    # Создаем временный DF для покраски
+    temp = df[[col]].copy()
+    temp['Type'] = np.where(mask, 'Outlier', 'Normal')
+    temp['Index'] = temp.index
+    
+    # Цвета
+    colors = {'Normal': '#1f77b4', 'Outlier': '#d62728'}
+    
+    # 1. Histogram (с покраской) - Оставляем как есть, это удобно
+    fig_hist = px.histogram(temp, x=col, color='Type', color_discrete_map=colors, 
+                            title="Распределение", opacity=0.7)
+    fig_hist.add_vline(x=lower, line_dash="dash", line_color="black")
+    fig_hist.add_vline(x=upper, line_dash="dash", line_color="black")
+    
+    # 2. Scatter vs Index - Оставляем как есть
+    fig_scatter = px.scatter(temp, x='Index', y=col, color='Type', color_discrete_map=colors,
+                             title="Значение vs Индекс")
+    fig_scatter.add_hline(y=lower, line_dash="dash", line_color="black")
+    fig_scatter.add_hline(y=upper, line_dash="dash", line_color="black")
+
+    # 3. Boxplot (UPDATED) - Обычный, без разделения по цветам
+    # Используем оригинальный df, чтобы показать честный ящик с усами
+    fig_box = px.box(df, y=col, title="Boxplot (Standard)")
+    
+    # Собираем в subplot
+    fig = make_subplots(rows=2, cols=2, 
+                        specs=[[{"colspan": 2}, None], [{}, {}]],
+                        subplot_titles=("Гистограмма (Красный = Выброс)", "Классический Boxplot", "Динамика по индексу"))
+    
+    # Добавляем трейсы
+    for t in fig_hist.data: fig.add_trace(t, row=1, col=1)
+    
+    # Boxplot trace
+    for t in fig_box.data: 
+        t.marker.color = '#2c3e50' # Делаем нейтральным цветом
+        fig.add_trace(t, row=2, col=1)
+        
+    for t in fig_scatter.data: fig.add_trace(t, row=2, col=2)
+    
+    fig.update_layout(height=700, showlegend=True)
+    return fig
+
 def create_global_correlation_plot(df):
     num_df = df.select_dtypes(include=['number'])
     if num_df.shape[1] < 2: return px.imshow([[0]], title="Need >1 numeric")
-    
     corr = num_df.corr()
-    
-    # 1. Расчет динамической высоты
-    # 30 пикселей на одну строку + 150 пикселей на заголовки и отступы
-    # Если переменных мало (например 5), берем минимум 500px
     n_vars = len(corr)
     dynamic_height = max(500, n_vars * 30 + 150)
-    
-    # 2. Подготовка подписей
     cols = corr.columns.tolist()
-    # Сокращаем для осей до 20 символов, чтобы не занимать пол экрана
     short_cols = [c[:20] + '...' if len(str(c)) > 20 else str(c) for c in cols]
     
-    fig = px.imshow(corr, 
-                    x=cols, y=cols, # Данные полные (для tooltip)
-                    text_auto=".2f" if n_vars < 20 else False, 
-                    aspect="auto", # Важно: позволяет прямоугольникам растягиваться
-                    color_continuous_scale='RdBu_r', zmin=-1, zmax=1,
+    fig = px.imshow(corr, x=cols, y=cols, text_auto=".2f" if n_vars < 20 else False, 
+                    aspect="auto", color_continuous_scale='RdBu_r', zmin=-1, zmax=1,
                     title="Глобальная корреляционная матрица")
-    
-    # 3. Настройка осей и отступов
-    fig.update_layout(
-        height=dynamic_height, # Применяем рассчитанную высоту
-        margin=dict(l=200, b=150, t=50, r=50), # l=200 дает место длинным названиям слева
-        xaxis=dict(tickmode='array', tickvals=np.arange(n_vars), ticktext=short_cols, tickangle=45), # Наклон текста снизу
-        yaxis=dict(tickmode='array', tickvals=np.arange(n_vars), ticktext=short_cols)
-    )
-    
+    fig.update_layout(height=dynamic_height, margin=dict(l=200, b=150, t=50, r=50),
+        xaxis=dict(tickmode='array', tickvals=np.arange(n_vars), ticktext=short_cols, tickangle=45),
+        yaxis=dict(tickmode='array', tickvals=np.arange(n_vars), ticktext=short_cols))
     return fig
 
 def create_target_corr_plot(corr):
@@ -81,9 +108,7 @@ def create_target_corr_plot(corr):
     return px.bar(corr, x='Correlation', y='Feature', orientation='h', title="Top Correlations")
 
 def create_bivariate_plot(df, x_col, y_col, color_col=None):
-    # Защита от x=y
     if x_col == y_col: return px.histogram(df, x=x_col, color=color_col, title=f"Dist: {x_col}")
-    
     cols = [c for c in [x_col, y_col, color_col] if c]; d = df[cols].dropna()
     if len(d)>5000: d = d.sample(5000)
     xn, yn = pd.api.types.is_numeric_dtype(d[x_col]), pd.api.types.is_numeric_dtype(d[y_col])

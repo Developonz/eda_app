@@ -11,13 +11,12 @@ def render_overview_tab(df):
         return dbc.Col(dbc.Card([dbc.CardBody([dbc.Row([
             dbc.Col(html.I(className=icon), width=3, style={'fontSize': '2rem', 'color': color}),
             dbc.Col([html.H4(value, className="mb-0"), html.Small(title, className="text-muted")], width=9)
-        ], align="center")])], className="shadow-sm h-100"), width=12, sm=6, md=4, lg=3, className="mb-3")
+        ], align="center")])], className="shadow-sm h-100"), width=12, sm=6, md=4, lg=4, className="mb-3")
 
     kpi = dbc.Row([
         create_kpi("Строк", f"{metrics['rows']:,}", "#0d6efd", "bi bi-table"),
         create_kpi("Столбцов", metrics['cols'], "#0d6efd", "bi bi-columns"),
         create_kpi("Дубликаты", metrics['duplicates'], "#ffc107" if metrics['duplicates'] > 0 else "#198754", "bi bi-files"),
-        create_kpi("Память", f"{metrics['memory_mb']} MB", "#6c757d", "bi bi-memory"),
     ], className="mb-2")
 
     obs = dbc.Card([dbc.CardHeader("💡 Быстрые наблюдения"), dbc.CardBody(html.Ul([html.Li(o) for o in observations], className="mb-0"))], className="mb-4 shadow-sm border-info")
