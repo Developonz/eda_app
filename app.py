@@ -1,3 +1,5 @@
+# app.py
+
 import dash
 from dash import dcc, html, Input, Output, State, ctx, dash_table
 import dash_bootstrap_components as dbc
@@ -8,7 +10,7 @@ import numpy as np
 # IMPORTS
 from utils.data_manager import (parse_upload_and_save, load_data, save_data, rename_column, drop_columns, change_column_type, impute_missing_simple, impute_missing_grouped, remove_duplicates, handle_outliers)
 from utils.analyzer import (get_outlier_details, check_normality, get_top_correlations, perform_dim_reduction, analyze_time_series_deep, calculate_stat_inference, scan_stationarity_batch)
-from utils.visualizer import (create_numeric_plots_detailed, create_categorical_plots_detailed, create_target_corr_plot, create_dim_reduction_plot, create_ts_plots, create_bivariate_plot, create_scree_plot, create_loadings_plot, create_global_correlation_plot, create_outlier_plots)
+from utils.visualizer import (create_numeric_plots_detailed, create_categorical_plots_detailed, create_target_corr_plot, create_dim_reduction_plot, create_ts_plots, create_bivariate_plot, create_scree_plot, create_loadings_plot, create_global_correlation_plot, create_outlier_plots, create_missing_matrix)
 
 # COMPONENTS
 from components.overview_tab import render_overview_tab
@@ -19,23 +21,39 @@ from components.multidimensional_tab import render_multidimensional_tab
 from components.time_series_tab import render_time_series_tab
 
 app = dash.Dash(__name__, external_stylesheets=[dbc.themes.LUX], suppress_callback_exceptions=True)
-app.title = "Analytic Tool"
+app.title = "Advanced EDA"
 
-navbar = dbc.Navbar(dbc.Container([dbc.NavbarBrand("Advanced EDA Tool", className="ms-2")]), color="dark", dark=True, className="mb-3")
+navbar = dbc.Navbar(dbc.Container([dbc.NavbarBrand("Advanced EDA Tool", className="ms-2 fw-bold")]), color="dark", dark=True, className="mb-4 shadow-sm")
+
+# WRAP UPLOAD: Remove inner border
+# --- ИЗМЕНЕНО ---
+upload_component = html.Div([
+    dcc.Upload(id='upload-data', children=html.Div(['📂 Перетащите файл или кликните (CSV/Excel/Parquet)']), 
+               style={'lineHeight': '60px', 'borderWidth': '0px', 'textAlign': 'center', 'margin': '0'}, # borderWidth: 0px removes internal border
+               multiple=False)
+], style={'border': '2px dashed #3498db', 'borderRadius': '10px', 'backgroundColor': '#f8f9fa', 'padding': '10px', 'cursor': 'pointer'})
+# -----------------
+
 upload_area = dbc.Row([
-    dbc.Col(dcc.Upload(id='upload-data', children=html.Div(['Drag & Drop CSV/Excel']), style={'border': '2px dashed #ccc', 'padding': '20px', 'textAlign': 'center', 'cursor': 'pointer', 'borderRadius': '10px'}), width=9),
-    dbc.Col([dbc.Button("💾 Скачать CSV", id="btn-download", color="success", className="h-100 w-100", outline=True), dcc.Download(id="download-dataframe-csv")], width=3)
+    dbc.Col(upload_component, width=9),
+    dbc.Col([dbc.Button("💾 Скачать CSV", id="btn-download", color="success", className="h-100 w-100 shadow-sm"), dcc.Download(id="download-dataframe-csv")], width=3)
 ])
 
 app.layout = html.Div([
     dcc.Store(id='file-path', storage_type='session'), dcc.Store(id='update-signal', data=0), navbar,
     dbc.Container([
-        upload_area, dbc.Alert(id='upload-msg', is_open=False, duration=4000, className="mt-2"), html.Div(className="mb-3"),
-        dbc.Card([dbc.CardHeader(dcc.Tabs(id='tabs', value='tab-overview', children=[
-            dcc.Tab(label='📊 Обзор', value='tab-overview'), dcc.Tab(label='🛠 Качество данных', value='tab-quality'),
-            dcc.Tab(label='📈 Распределения', value='tab-uni'), dcc.Tab(label='🎯 Целевой анализ', value='tab-target'),
-            dcc.Tab(label='🧬 Корреляции', value='tab-multi'), dcc.Tab(label='⏳ Временные ряды', value='tab-ts')
-        ])), dbc.CardBody(html.Div(id='tab-content'))], className="shadow-sm")
+        upload_area, 
+        dbc.Alert(id='upload-msg', is_open=False, duration=3000, className="mt-3 shadow-sm"), 
+        html.Div(className="mb-4"),
+        
+        dbc.Card([
+            dbc.CardHeader(dcc.Tabs(id='tabs', value='tab-overview', children=[
+                dcc.Tab(label='📊 Обзор', value='tab-overview'), dcc.Tab(label='🛠 Качество', value='tab-quality'),
+                dcc.Tab(label='📈 Распределения', value='tab-uni'), dcc.Tab(label='🎯 Целевой анализ', value='tab-target'),
+                dcc.Tab(label='🧬 Корреляции', value='tab-multi'), dcc.Tab(label='⏳ Временные ряды', value='tab-ts')
+            ])), 
+            dbc.CardBody(html.Div(id='tab-content'))
+        ], className="shadow border-0")
     ], fluid=True, className="mb-5")
 ])
 
@@ -45,7 +63,7 @@ app.layout = html.Div([
 def upload_file(c, n):
     if not c: return dash.no_update, "", False
     p, e = parse_upload_and_save(c, n)
-    return (p, f"Загружен: {n}", True) if not e else (None, f"Ошибка: {e}", True)
+    return (p, f"✅ Файл загружен: {n}", True) if not e else (None, f"❌ Ошибка: {e}", True)
 
 @app.callback(Output("download-dataframe-csv", "data"), Input("btn-download", "n_clicks"), State("file-path", "data"), prevent_initial_call=True)
 def download_data(n, p):
@@ -54,9 +72,9 @@ def download_data(n, p):
 
 @app.callback(Output('tab-content', 'children'), [Input('tabs', 'value'), Input('file-path', 'data'), Input('update-signal', 'data')])
 def render_content(t, p, s):
-    if not p: return html.Div("Загрузите файл", className="text-center p-5 text-muted")
+    if not p: return html.Div([html.H3("Добро пожаловать!", className="mb-3"), html.P("Пожалуйста, загрузите файл для начала работы.")], className="text-center p-5 text-muted")
     df = load_data(p)
-    if df is None: return dbc.Alert("Ошибка чтения", color="danger")
+    if df is None: return dbc.Alert("Ошибка чтения файла", color="danger")
     if t == 'tab-overview': return render_overview_tab(df)
     if t == 'tab-quality': return render_data_quality_tab(df)
     if t == 'tab-uni': return render_univariate_tab(df)
@@ -70,14 +88,14 @@ def change_dtype(n, p, s, c, t):
     if not n: return dash.no_update, ""
     df, e = change_column_type(load_data(p), c, t)
     if e: return dash.no_update, dbc.Alert(e, color="danger")
-    save_data(df, p); return s+1, dbc.Alert("Успешно", color="success")
+    save_data(df, p); return s+1, dbc.Alert("Тип изменен успешно", color="success")
 
-@app.callback([Output('update-signal', 'data'), Output('upload-msg', 'children', allow_duplicate=True), Output('upload-msg', 'is_open', allow_duplicate=True)], 
+@app.callback([Output('update-signal', 'data'), Output('upload-msg', 'children', allow_duplicate=True), Output('upload-msg', 'is_open', allow_duplicate=True), Output('missing-matrix-graph', 'figure')], 
               [Input('btn-rename', 'n_clicks'), Input('btn-drop', 'n_clicks'), Input('btn-dedup', 'n_clicks'), Input('btn-imp-s', 'n_clicks'), Input('btn-imp-g', 'n_clicks'), Input('btn-out-apply', 'n_clicks')], 
               [State('file-path', 'data'), State('update-signal', 'data'), State('mgmt-rename-col', 'value'), State('mgmt-new-name', 'value'), State('mgmt-drop-col', 'value'), State('dup-cols', 'value'), State('imp-s-col', 'value'), State('imp-s-strat', 'value'), State('imp-s-val', 'value'), State('imp-g-tgt', 'value'), State('imp-g-by', 'value'), State('imp-g-st', 'value'), 
                State('out-col', 'value'), State('out-method', 'value'), State('out-threshold', 'value'), State('out-action', 'value')], prevent_initial_call=True)
 def manage_data(b1,b2,b3,b4,b5,b6, p, s, ren_o, ren_n, drop_c, dup_c, is_c, is_st, is_v, ig_t, ig_b, ig_st, oc, om, ot, oa):
-    df = load_data(p); tid = ctx.triggered_id; msg = "OK"
+    df = load_data(p); tid = ctx.triggered_id; msg = "Действие выполнено"
     try:
         if tid == 'btn-rename': df = rename_column(df, ren_o, ren_n)
         elif tid == 'btn-drop': df = drop_columns(df, drop_c)
@@ -85,28 +103,29 @@ def manage_data(b1,b2,b3,b4,b5,b6, p, s, ren_o, ren_n, drop_c, dup_c, is_c, is_s
         elif tid == 'btn-imp-s': df = impute_missing_simple(df, is_c, is_st, is_v)
         elif tid == 'btn-imp-g': df = impute_missing_grouped(df, ig_t, ig_b, ig_st)
         elif tid == 'btn-out-apply': df = handle_outliers(df, oc, om, ot, oa)
-        save_data(df, p); return s+1, msg, True
-    except Exception as e: return dash.no_update, str(e), True
+        save_data(df, p)
+        new_matrix = create_missing_matrix(df)
+        return s+1, msg, True, new_matrix
+    except Exception as e: return dash.no_update, str(e), True, dash.no_update
 
 @app.callback(Output('imp-s-val', 'disabled'), Input('imp-s-strat', 'value'))
 def toggle_imp(v): return v != 'value'
 
-# --- OUTLIER DIAGNOSTICS CALLBACKS (MERGED) ---
+# --- OUTLIER DIAGNOSTICS (FIXED RACE CONDITION) ---
 @app.callback([Output('out-stats', 'children'), Output('out-graph', 'figure'), 
                Output('out-table-preview', 'data'), Output('out-table-preview', 'columns'), Output('out-table-preview', 'style_data_conditional')],
               [Input('out-col', 'value'), Input('out-method', 'value'), Input('out-threshold', 'value'), Input('file-path', 'data'), Input('update-signal', 'data')])
 def update_out_viz(c, m, t, p, s):
     if not c or not p: return "", {}, [], [], []
     df = load_data(p)
+    
+    # Check if column exists (Fix for KeyError)
+    if c not in df.columns: return "Колонка не найдена (обновите выбор)", {}, [], [], []
     if not pd.api.types.is_numeric_dtype(df[c]): return "Только числовые!", {}, [], [], []
     
-    # 1. Считаем статистику и маску
     st = get_outlier_details(df, c, m, float(t) if t else 3.0)
-    
-    # 2. Генерируем графики
     fig = create_outlier_plots(df, c, st['mask'], st['lower'], st['upper'])
     
-    # 3. Готовим таблицу
     outliers_df = df[st['mask']].head(50)
     if c in outliers_df.columns:
         cols_order = [c] + [col for col in outliers_df.columns if col != c]
@@ -115,35 +134,73 @@ def update_out_viz(c, m, t, p, s):
     cols = [{"name": i, "id": i} for i in outliers_df.columns]
     style_cond = [{'if': {'column_id': c}, 'backgroundColor': '#ffe6e6', 'color': 'black', 'fontWeight': 'bold'}]
     
-    stats_msg = f"Найдено: {st['count']} ({st['pct']}%) | Границы: [{st['lower']}, {st['upper']}]"
+    stats_ui = html.Div([
+        html.Span(f"Выбросов: {st['count']} ({st['pct']}%)", className="fw-bold text-danger"),
+        html.Br(),
+        html.Small(f"Границы: {st['lower']} ... {st['upper']}")
+    ])
     
-    return stats_msg, fig, outliers_df.to_dict('records'), cols, style_cond
-# -------------------------------------
+    return stats_ui, fig, outliers_df.to_dict('records'), cols, style_cond
 
 @app.callback(Output('uni-content', 'children'), [Input('uni-col', 'value'), Input('uni-log-switch', 'value')], [State('file-path', 'data')])
 def update_uni(c, l, p):
     if not c or not p: return html.Div()
     df = load_data(p); use_log = 'log' in l if l else False
+    
     if pd.api.types.is_numeric_dtype(df[c]) and not pd.api.types.is_bool_dtype(df[c]):
         f1, f2, f3 = create_numeric_plots_detailed(df, c, use_log)
-        d = df[c].describe(); st = pd.DataFrame([{"M":k,"V":round(v,2)} for k,v in d.items()])
+        d = df[c].describe()
         norm = check_normality(df, c)
-        return html.Div([dbc.Row([dbc.Col(dcc.Graph(figure=f1, style={'height':'400px'}), width=8), dbc.Col([dbc.Table.from_dataframe(st, striped=True, size="sm"), html.P(norm['msg'], className="fw-bold"), html.Small(f"p={norm['p']}")], width=4)]), dbc.Row([dbc.Col(dcc.Graph(figure=f3, style={'height':'400px'}), width=6), dbc.Col(dcc.Graph(figure=f2, style={'height':'400px'}), width=6)])])
+        
+        is_norm = norm['is_normal']
+        norm_card = dbc.Card([
+            dbc.CardBody([
+                html.H6("Тест на нормальность", className="card-title text-muted mb-1"),
+                html.H4(norm['msg'], className=f"mb-0 {'text-success' if is_norm else 'text-danger'}"),
+                html.Small(f"p-value: {norm['p']}", className="text-muted")
+            ])
+        ], className=f"mb-3 shadow-sm border-{ 'success' if is_norm else 'danger' }", inverse=False)
+
+        stats_table = dbc.Table.from_dataframe(
+            pd.DataFrame([{"Metric": k, "Value": round(v,2)} for k,v in d.items()]), 
+            striped=True, size="sm", bordered=False
+        )
+        
+        return html.Div([
+            dbc.Row([
+                dbc.Col(dcc.Graph(figure=f1, style={'height':'350px'}), width=8), 
+                dbc.Col([
+                    norm_card, 
+                    html.H6("Статистика", className="mt-3"),
+                    stats_table
+                ], width=4)
+            ]), 
+            dbc.Row([
+                dbc.Col(dcc.Graph(figure=f3, style={'height':'350px'}), width=6), 
+                dbc.Col(dcc.Graph(figure=f2, style={'height':'350px'}), width=6)
+            ])
+        ])
     else:
         f1, f2 = create_categorical_plots_detailed(df, c)
-        return html.Div([dbc.Row([dbc.Col(dcc.Graph(figure=f1, style={'height':'500px'}), width=8), dbc.Col(dcc.Graph(figure=f2, style={'height':'500px'}), width=4)])])
+        return html.Div([dbc.Row([dbc.Col(dcc.Graph(figure=f1, style={'height':'400px'}), width=8), dbc.Col(dcc.Graph(figure=f2, style={'height':'400px'}), width=4)])])
 
 @app.callback([Output('target-corr-mini', 'figure'), Output('target-main-plot', 'figure'), Output('target-stats-card', 'children')], 
               [Input('target-y', 'value'), Input('target-x', 'value'), Input('target-color', 'value')], [State('file-path', 'data')])
 def update_target(y, x, color, p):
     if not y or not p: return {}, {}, ""
     df = load_data(p)
-    mini = px.bar(get_top_correlations(df, y), x='Correlation', y='Feature', orientation='h') if pd.api.types.is_numeric_dtype(df[y]) else px.bar(title="Target NaN")
+    mini = create_target_corr_plot(get_top_correlations(df, y)) if pd.api.types.is_numeric_dtype(df[y]) else px.bar(title="Target NaN")
     main = create_bivariate_plot(df, x, y, color) if x else px.scatter(title="Выберите Factor (X)")
     stats_card = html.Div()
     if x:
         res = calculate_stat_inference(df, x, y)
-        stats_card = dbc.Card([dbc.CardHeader(f"Тест: {res['test']}"), dbc.CardBody([html.H5(res['msg'], className="text-success" if res['sig'] else "text-danger"), html.P(f"Stat: {res['stat']} | p: {res['p']}")])], color="light", outline=True)
+        stats_card = dbc.Card([
+            dbc.CardHeader(f"Тест: {res['test']}", className="bg-light fw-bold"), 
+            dbc.CardBody([
+                html.H4(res['msg'], className="text-success" if res['sig'] else "text-danger"), 
+                html.P(f"Stat: {res['stat']} | p: {res['p']}")
+            ])
+        ], color="light", outline=False, className="shadow-sm border")
     return mini, main, stats_card
 
 @app.callback(Output('global-corr-graph', 'figure'), [Input('tabs', 'value')], [State('file-path', 'data')])

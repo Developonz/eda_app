@@ -1,3 +1,5 @@
+# utils/data_manager.py
+
 import base64
 import io
 import os
@@ -17,6 +19,9 @@ def parse_upload_and_save(contents, filename):
             try: df = pd.read_csv(io.StringIO(decoded.decode('utf-8')), sep=None, engine='python')
             except: df = pd.read_csv(io.StringIO(decoded.decode('cp1251')), sep=None, engine='python')
         elif 'xls' in filename.lower(): df = pd.read_excel(io.BytesIO(decoded))
+        # --- ДОБАВЛЕНО ---
+        elif 'parquet' in filename.lower(): df = pd.read_parquet(io.BytesIO(decoded))
+        # -----------------
         else: return None, "Формат не поддерживается"
         
         df.columns = df.columns.str.strip()
