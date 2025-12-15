@@ -5,8 +5,18 @@ from utils.analyzer import get_dataset_overview, get_variables_summary, generate
 def render_overview_tab(df):
     metrics = get_dataset_overview(df)
     summary_df = get_variables_summary(df)
-    observations = generate_quick_observations(df)
     
+    # Генерация умных наблюдений
+    raw_obs = generate_quick_observations(df)
+    
+    # Превращаем словарь наблюдений в красивые Alert'ы
+    obs_elements = []
+    for o in raw_obs:
+        color = o['type'] # danger, warning, info, success
+        obs_elements.append(
+            dbc.Alert(o['msg'], color=color, className="mb-2 p-2", style={"fontSize": "0.9rem"})
+        )
+
     def create_kpi(title, value, color, icon):
         return dbc.Col(dbc.Card([dbc.CardBody([dbc.Row([
             dbc.Col(html.I(className=icon), width=3, style={'fontSize': '2rem', 'color': color}),
@@ -19,8 +29,40 @@ def render_overview_tab(df):
         create_kpi("Дубликаты", metrics['duplicates'], "#ffc107" if metrics['duplicates'] > 0 else "#198754", "bi bi-files"),
     ], className="mb-2")
 
-    obs = dbc.Card([dbc.CardHeader("💡 Быстрые наблюдения"), dbc.CardBody(html.Ul([html.Li(o) for o in observations], className="mb-0"))], className="mb-4 shadow-sm border-info")
+    # --- НОВЫЙ БЛОК: Тип данных ---
+    dataset_type_card = dbc.Card([
+        dbc.CardHeader("⚙️ Настройки контекста"),
+        dbc.CardBody([
+            dbc.Row([
+                dbc.Col([
+                    html.Label("Тип данных (влияет на подсказки):", className="fw-bold"),
+                    dcc.Dropdown(
+                        id='dataset-type-selector',
+                        options=[
+                            {'label': '📋 Стандартный (Cross-sectional)', 'value': 'standard'},
+                            {'label': '⏳ Временной ряд (Time Series)', 'value': 'ts'},
+                            {'label': '🏭 Панельные данные (Multi-entity)', 'value': 'panel'}
+                        ],
+                        value='standard',
+                        clearable=False
+                    )
+                ], width=6),
+                dbc.Col([
+                    html.Div(id='ts-col-selector-container', style={'display': 'none'}, children=[
+                        html.Label("Колонка времени:", className="fw-bold"),
+                        dcc.Dropdown(id='global-time-col', options=[{'label': c, 'value': c} for c in df.columns], placeholder="Выберите дату...")
+                    ])
+                ], width=6)
+            ])
+        ])
+    ], className="mb-4 shadow-sm")
 
+    obs_card = dbc.Card([
+        dbc.CardHeader("💡 Автоматические наблюдения"), 
+        dbc.CardBody(obs_elements) # Теперь тут цветные алерты
+    ], className="mb-4 shadow-sm")
+
+    # (Старый код: Изменение типов, Пример данных, Словарь - оставляем без изменений)
     type_change = dbc.Card([dbc.CardHeader("🛠 Изменение типов"), dbc.CardBody([
         dbc.Row([
             dbc.Col([html.Label("Колонка"), dcc.Dropdown(id='ov-type-col', options=[{'label':c,'value':c} for c in df.columns])], width=4),
@@ -37,4 +79,4 @@ def render_overview_tab(df):
                              style_cell={'textAlign': 'left', 'padding': '10px'}, style_header={'backgroundColor': '#f8f9fa', 'fontWeight': 'bold'})
     ])], className="mb-4 shadow-sm")
 
-    return html.Div([kpi, obs, type_change, head, dic])
+    return html.Div([kpi, dataset_type_card, obs_card, type_change, head, dic])

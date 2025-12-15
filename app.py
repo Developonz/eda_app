@@ -9,7 +9,7 @@ import numpy as np
 
 # IMPORTS
 from utils.data_manager import (parse_upload_and_save, load_data, save_data, rename_column, drop_columns, change_column_type, impute_missing_simple, impute_missing_grouped, remove_duplicates, handle_outliers)
-from utils.analyzer import (get_outlier_details, check_normality, get_top_correlations, perform_dim_reduction, analyze_time_series_deep, calculate_stat_inference, scan_stationarity_batch)
+from utils.analyzer import (get_outlier_details, check_normality, get_top_correlations, perform_dim_reduction, analyze_time_series_deep, calculate_stat_inference, scan_stationarity_batch, analyze_distribution, analyze_bivariate, interpret_time_series_results)
 from utils.visualizer import (create_numeric_plots_detailed, create_categorical_plots_detailed, create_target_corr_plot, create_dim_reduction_plot, create_ts_plots, create_bivariate_plot, create_scree_plot, create_loadings_plot, create_global_correlation_plot, create_outlier_plots, create_missing_matrix)
 
 # COMPONENTS
@@ -19,6 +19,8 @@ from components.univariate_tab import render_univariate_tab
 from components.target_analysis_tab import render_target_analysis_tab
 from components.multidimensional_tab import render_multidimensional_tab
 from components.time_series_tab import render_time_series_tab
+
+
 
 app = dash.Dash(__name__, external_stylesheets=[dbc.themes.LUX], suppress_callback_exceptions=True)
 app.title = "Advanced EDA"
@@ -142,11 +144,25 @@ def update_out_viz(c, m, t, p, s):
     
     return stats_ui, fig, outliers_df.to_dict('records'), cols, style_cond
 
-@app.callback(Output('uni-content', 'children'), [Input('uni-col', 'value'), Input('uni-log-switch', 'value')], [State('file-path', 'data')])
+@app.callback(
+    [Output('uni-content', 'children'), Output('uni-insight-text', 'children')], 
+    [Input('uni-col', 'value'), Input('uni-log-switch', 'value')], 
+    [State('file-path', 'data')]
+)
 def update_uni(c, l, p):
-    if not c or not p: return html.Div()
+    if not c or not p: return html.Div(), "Нет данных"
     df = load_data(p); use_log = 'log' in l if l else False
     
+    # Генерация текста интерпретации
+    insight_text = ""
+    if pd.api.types.is_numeric_dtype(df[c]):
+        lines = analyze_distribution(df, c)
+        insight_text = "\n\n".join(lines)
+    else:
+        insight_text = f"**Категориальная переменная.**\n\nУникальных значений: {df[c].nunique()}.\nСамое частое: '{df[c].mode()[0]}'."
+
+    # Генерация графиков (старый код)
+    content = html.Div()
     if pd.api.types.is_numeric_dtype(df[c]) and not pd.api.types.is_bool_dtype(df[c]):
         f1, f2, f3 = create_numeric_plots_detailed(df, c, use_log)
         d = df[c].describe()
@@ -166,7 +182,7 @@ def update_uni(c, l, p):
             striped=True, size="sm", bordered=False
         )
         
-        return html.Div([
+        content = html.Div([
             dbc.Row([
                 dbc.Col(dcc.Graph(figure=f1, style={'height':'350px'}), width=8), 
                 dbc.Col([
@@ -182,7 +198,9 @@ def update_uni(c, l, p):
         ])
     else:
         f1, f2 = create_categorical_plots_detailed(df, c)
-        return html.Div([dbc.Row([dbc.Col(dcc.Graph(figure=f1, style={'height':'400px'}), width=8), dbc.Col(dcc.Graph(figure=f2, style={'height':'400px'}), width=4)])])
+        content = html.Div([dbc.Row([dbc.Col(dcc.Graph(figure=f1, style={'height':'400px'}), width=8), dbc.Col(dcc.Graph(figure=f2, style={'height':'400px'}), width=4)])])
+    
+    return content, insight_text
 
 @app.callback([Output('target-corr-mini', 'figure'), Output('target-main-plot', 'figure'), Output('target-stats-card', 'children')], 
               [Input('target-y', 'value'), Input('target-x', 'value'), Input('target-color', 'value')], [State('file-path', 'data')])
@@ -230,19 +248,78 @@ def update_ts_scanner(n, date_col, freq, p):
     cols = [{"name": i, "id": i} for i in report.columns]
     return report.to_dict('records'), cols
 
-@app.callback(Output('ts-res-area', 'children'), 
-              [Input('btn-ts-run', 'n_clicks')], 
-              [State('ts-date', 'value'), State('ts-val', 'value'), State('ts-freq', 'value'), State('ts-window', 'value'), 
-               State('ts-diff', 'value'), State('file-path', 'data')])
+@app.callback(
+    Output('ts-col-selector-container', 'style'),
+    Input('dataset-type-selector', 'value')
+)
+def toggle_ts_selector( dtype):
+    if dtype in ['ts', 'panel']:
+        return {'display': 'block'}
+    return {'display': 'none'}
+
+@app.callback(
+    [Output('ts-res-area', 'children'), Output('ts-insight-area', 'children')], 
+    [Input('btn-ts-run', 'n_clicks')], 
+    [State('ts-date', 'value'), State('ts-val', 'value'), State('ts-freq', 'value'), State('ts-window', 'value'), 
+     State('ts-diff', 'value'), State('file-path', 'data')]
+)
 def run_ts(n, d, v, f, w, diff, p):
-    if not n: return html.Div()
+    if not n: return html.Div(), html.Div()
+    
     res = analyze_time_series_deep(load_data(p), d, v, f, int(w), int(diff) if diff else 0)
-    if "error" in res: return dbc.Alert(res['error'], color="danger")
+    
+    if "error" in res: 
+        return dbc.Alert(res['error'], color="danger"), html.Div()
+    
+    # 1. Графики
     f1, f2 = create_ts_plots(res)
-    adf = res['adf']
-    stat_res = "✅ Стационарен" if adf['is_stat'] else "⚠️ Не стационарен"
-    diff_msg = f" (Diff Order: {diff})" if diff and diff > 0 else ""
-    return html.Div([dbc.Alert([html.Strong(stat_res), f" (p={adf['p']}){diff_msg}"], color="success" if adf['is_stat'] else "warning"), dcc.Graph(figure=f1), html.Hr(), dcc.Graph(figure=f2)])
+    
+    # 2. Текстовая интерпретация
+    insight_text = interpret_time_series_results(res)
+    insight_card = dbc.Card([
+        dbc.CardHeader("🤖 AI Анализ временного ряда"),
+        dbc.CardBody(dcc.Markdown(insight_text))
+    ], className="shadow-sm border-info", inverse=False)
+
+    # Компонуем графики
+    graphs = html.Div([
+        dcc.Graph(figure=f1), 
+        html.Hr(), 
+        dcc.Graph(figure=f2)
+    ])
+    
+    return graphs, insight_card
+
+@app.callback(
+    [Output('corr-detail-plot', 'figure'), Output('corr-detail-text', 'children')],
+    [Input('global-corr-graph', 'clickData')],
+    [State('file-path', 'data')]
+)
+def drill_down_correlation(clickData, p):
+    if not p or not clickData: 
+        return {}, "Кликните на любую ячейку тепловой карты, чтобы увидеть зависимость."
+    
+    df = load_data(p)
+    
+    # Извлекаем имена колонок из данных клика
+    # Plotly возвращает x и y координаты нажатой точки
+    try:
+        col_x = clickData['points'][0]['x']
+        col_y = clickData['points'][0]['y']
+    except:
+        return {}, "Ошибка чтения клика."
+        
+    if col_x == col_y:
+        return {}, "Выбрана одна и та же переменная. Выберите пересечение разных."
+
+    # Строим график
+    fig = create_bivariate_plot(df, col_x, col_y)
+    fig.update_layout(height=400, title=f"{col_y} vs {col_x}", margin=dict(l=20, r=20, t=40, b=20))
+    
+    # Генерируем текст
+    text = analyze_bivariate(df, col_x, col_y)
+    
+    return fig, text
 
 if __name__ == '__main__':
     app.run(debug=True)

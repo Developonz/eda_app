@@ -27,16 +27,108 @@ def get_variables_summary(df):
         })
     return pd.DataFrame(summary)
 
+# --- НОВАЯ УМНАЯ ЛОГИКА НАБЛЮДЕНИЙ ---
 def generate_quick_observations(df):
     obs = []
+    
+    # 1. Дубликаты
+    dup_count = df.duplicated().sum()
+    if dup_count > 0:
+        obs.append({"type": "warning", "msg": f"⚠️ Найдено {dup_count} полных дубликатов строк. Это может исказить статистику."})
+
+    # 2. Пропуски
+    empty_cols = [c for c in df.columns if df[c].isnull().mean() > 0.5]
+    if empty_cols:
+        obs.append({"type": "danger", "msg": f"❌ Колонки почти пустые (>50% пропусков): {', '.join(empty_cols[:3])}..."})
+
+    # 3. Константы
     const_cols = [c for c in df.columns if df[c].nunique() <= 1]
-    if const_cols: obs.append(f"🛑 Константные колонки: {', '.join(const_cols[:3])}...")
-    empty_cols = [c for c in df.columns if df[c].isnull().mean() > 0.95]
-    if empty_cols: obs.append(f"⚠️ Почти пустые колонки (>95%): {', '.join(empty_cols[:3])}...")
-    id_like = [c for c in df.select_dtypes(include=['object','int']).columns if df[c].nunique() > len(df)*0.98 and len(df)>100]
-    if id_like: obs.append(f"🔑 Похожи на ID: {', '.join(id_like[:3])}...")
-    if not obs: obs.append("✅ Явных структурных аномалий не найдено.")
+    if const_cols:
+        obs.append({"type": "warning", "msg": f"🛑 Константные колонки (не несут информации): {', '.join(const_cols[:3])}..."})
+
+    # 4. Подозрительные ID (высокая кардинальность)
+    # Если колонка текстовая/целая, и уникальных значений почти столько же, сколько строк
+    id_like = [c for c in df.select_dtypes(include=['object', 'int']).columns 
+               if df[c].nunique() > len(df) * 0.95 and len(df) > 50 and c not in ['Date', 'Time', 'Id', 'ID']]
+    if id_like:
+        obs.append({"type": "info", "msg": f"🔑 Похоже на идентификаторы (ID): {', '.join(id_like[:3])}. Обычно их исключают из обучения."})
+
+    # 5. Дисбаланс классов (для категорий)
+    cat_cols = df.select_dtypes(include=['object', 'category']).columns
+    for c in cat_cols:
+        if df[c].nunique() < 20: # Проверяем только если категорий не слишком много
+            top_freq = df[c].value_counts(normalize=True).iloc[0]
+            if top_freq > 0.90:
+                obs.append({"type": "warning", "msg": f"⚖️ Сильный дисбаланс в '{c}': одно значение занимает {top_freq:.1%} данных."})
+
+    # 6. Скошенность (для чисел)
+    num_cols = df.select_dtypes(include=['number']).columns
+    skewed = [c for c in num_cols if abs(df[c].skew()) > 3]
+    if skewed:
+        obs.append({"type": "info", "msg": f"📈 Сильная асимметрия (Skew) в колонках: {', '.join(skewed[:3])}. Попробуйте логарифмирование."})
+
+    if not obs:
+        obs.append({"type": "success", "msg": "✅ Явных структурных проблем в данных не обнаружено."})
+        
     return obs
+
+# --- НОВАЯ ФУНКЦИЯ ИНТЕРПРЕТАЦИИ РАСПРЕДЕЛЕНИЯ ---
+def analyze_distribution(df, col):
+    """Возвращает текстовое описание и советы для одной колонки"""
+    series = df[col].dropna()
+    if len(series) == 0: return {"status": "Пусто", "text": "Нет данных."}
+    
+    desc = series.describe()
+    skew = series.skew()
+    kurt = series.kurtosis()
+    
+    # 1. Анализ формы
+    if abs(skew) < 0.5: form = "симметричное (похоже на нормальное)."
+    elif skew > 0: form = f"скошено вправо (хвост справа). Среднее ({desc['mean']:.2f}) > Медианы ({desc['50%']:.2f})."
+    else: form = "скошено влево (хвост слева)."
+    
+    # 2. Выбросы (грубая оценка по 3 сигмам)
+    z_scores = np.abs(stats.zscore(series))
+    outliers_pct = (z_scores > 3).sum() / len(series) * 100
+    
+    outlier_text = "Выбросов почти нет."
+    if outliers_pct > 1: outlier_text = f"Обнаружено ~{outliers_pct:.1f}% потенциальных выбросов (значения далеко от среднего)."
+    
+    # 3. Совет
+    advice = "Данные выглядят хорошо."
+    if abs(skew) > 2: advice = "💡 Совет: Из-за сильной скошенности попробуйте применить логарифмирование (Log Scale) или удаление выбросов."
+    if outliers_pct > 5: advice = "⚠️ Внимание: Много выбросов. Проверьте вкладку 'Качество' -> 'Выбросы'."
+    
+    full_text = [
+        f"**Форма:** Распределение {form}",
+        f"**Разброс:** {outlier_text}",
+        f"**Статистика:** Min: {desc['min']:.2f}, Max: {desc['max']:.2f}, Mean: {desc['mean']:.2f}",
+        advice
+    ]
+    
+    return full_text
+
+# --- BASICS ---
+def get_dataset_overview(df):
+    return {
+        "rows": df.shape[0], "cols": df.shape[1],
+        "duplicates": df.duplicated().sum(),
+        "memory_mb": round(df.memory_usage(deep=True).sum() / 1024**2, 2)
+    }
+
+def get_variables_summary(df):
+    summary = []
+    for col in df.columns:
+        summary.append({
+            "Column": col,
+            "Type": str(df[col].dtype),
+            "Missing": df[col].isnull().sum(),
+            "Missing (%)": round(df[col].isnull().mean() * 100, 1),
+            "Unique": df[col].nunique()
+        })
+    return pd.DataFrame(summary)
+
+
 
 # --- OUTLIERS ---
 def get_outlier_details(df, col, method='iqr', threshold=3):
@@ -250,3 +342,90 @@ def analyze_time_series_deep(df, date_col, val_col, freq='D', window=7, diff_ord
     except: lacf, lpacf = [], []
         
     return {"original": y, "rolling_mean": rm, "anomalies": anom, "trend": res.trend, "seasonal": res.seasonal, "resid": res.resid, "adf": {"p": round(adf[1], 4), "is_stat": is_stat}, "acf": lacf, "pacf": lpacf}
+
+
+# --- НОВАЯ ФУНКЦИЯ: Анализ связи двух переменных ---
+def analyze_bivariate(df, col_x, col_y):
+    """Возвращает текстовый инсайт о связи двух колонок"""
+    df_clean = df[[col_x, col_y]].dropna()
+    
+    if len(df_clean) < 10:
+        return "Мало данных для анализа."
+        
+    # 1. Оба числовые
+    if pd.api.types.is_numeric_dtype(df_clean[col_x]) and pd.api.types.is_numeric_dtype(df_clean[col_y]):
+        corr, p_val = stats.pearsonr(df_clean[col_x], df_clean[col_y])
+        
+        strength = ""
+        if abs(corr) < 0.3: strength = "слабая"
+        elif abs(corr) < 0.7: strength = "средняя"
+        else: strength = "сильная"
+        
+        direction = "положительная (чем больше X, тем больше Y)" if corr > 0 else "отрицательная (чем больше X, тем меньше Y)"
+        
+        significance = "статистически значима" if p_val < 0.05 else "НЕ значима (может быть случайной)"
+        
+        return f"**Тип:** Число vs Число.\n\n**Корреляция (Пирсон):** {corr:.2f}.\n\n**Вывод:** Обнаружена {strength} {direction} связь. Она {significance}."
+
+    # 2. Число vs Категория
+    else:
+        # Определяем, кто есть кто
+        num_col = col_x if pd.api.types.is_numeric_dtype(df_clean[col_x]) else col_y
+        cat_col = col_y if num_col == col_x else col_x
+        
+        # Группировка
+        groups = df_clean.groupby(cat_col)[num_col]
+        means = groups.mean().sort_values(ascending=False)
+        
+        # ANOVA тест (есть ли разница между группами)
+        # Упрощенно: берем топ-5 групп
+        top_groups = [group for name, group in groups][:5] 
+        if len(top_groups) > 1:
+            f_stat, p_val = stats.f_oneway(*top_groups)
+            sig_text = "Группы значимо различаются" if p_val < 0.05 else "Различия между группами незначительны"
+        else:
+            sig_text = "Мало групп для теста."
+
+        return f"**Тип:** Число vs Категория.\n\n**Топ лидеров по среднему '{num_col}':**\n" + \
+               "\n".join([f"- {k}: {v:.2f}" for k, v in means.head(3).items()]) + \
+               f"\n\n**Вывод:** {sig_text}."
+    
+
+# --- НОВАЯ ФУНКЦИЯ: Интерпретация Временного Ряда ---
+def interpret_time_series_results(res):
+    """Генерирует описание результатов анализа временного ряда"""
+    if "error" in res:
+        return f"❌ Ошибка анализа: {res['error']}"
+    
+    lines = []
+    
+    # 1. Стационарность (ADF Test)
+    adf = res['adf']
+    is_stat = adf['is_stat']
+    p_val = adf['p']
+    
+    if is_stat:
+        lines.append(f"✅ **Стационарность:** Ряд стационарен (p-value={p_val}). Его свойства (среднее, дисперсия) не меняются со временем. Это хорошо для прогнозирования.")
+    else:
+        lines.append(f"⚠️ **Стационарность:** Ряд НЕ стационарен (p-value={p_val}). \n*Причина:* Скорее всего, есть тренд или меняющаяся дисперсия.\n*Совет:* Попробуйте увеличить параметр 'Diff Order' до 1.")
+
+    # 2. Тренд и Сезонность (из декомпозиции)
+    # Оцениваем силу тренда через стандартное отклонение
+    trend_std = res['trend'].std()
+    resid_std = res['resid'].std()
+    
+    if trend_std > resid_std:
+        lines.append(f"📈 **Тренд:** Обнаружен выраженный тренд. Данные глобально растут или падают.")
+    else:
+        lines.append(f"➡️ **Тренд:** Явного тренда нет, колебания выглядят случайными или циклическими.")
+        
+    # 3. Аномалии
+    anom_count = len(res['anomalies'])
+    if anom_count > 0:
+        top_anoms = res['anomalies'].abs().sort_values(ascending=False).head(3)
+        dates = [str(d.date()) for d in top_anoms.index]
+        lines.append(f"⚡ **Аномалии:** Найдено {anom_count} точек, которые выбиваются из нормального ритма (Residuals > 3 sigma).\nСамые сильные выбросы были: {', '.join(dates)}.")
+    else:
+        lines.append(f"yw **Аномалии:** Явных аномалий не обнаружено, ряд ведет себя предсказуемо.")
+
+    return "\n\n".join(lines)

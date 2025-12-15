@@ -1,5 +1,6 @@
 from dash import html, dcc, dash_table
 import dash_bootstrap_components as dbc
+from components.univariate_tab import make_title_with_info # Импортируем наш хелпер для подсказок
 
 def render_time_series_tab(df):
     cols = [{'label':c,'value':c} for c in df.columns]
@@ -10,7 +11,9 @@ def render_time_series_tab(df):
         
         # --- BATCH SCANNER ---
         dbc.Card([
-            dbc.CardHeader("🔍 Сканер Стационарности (Batch)"),
+            dbc.CardHeader(
+                make_title_with_info("🔍 Сканер Стационарности (Batch)", "stat-info", "Проверяет много колонок сразу тестом Дики-Фуллера. Если ряд 'Не стационарен', у него меняется среднее или дисперсия (есть тренд), что плохо для моделей.")
+            ),
             dbc.CardBody([
                 dbc.Row([
                     dbc.Col([html.Label("Колонка даты"), 
@@ -36,25 +39,29 @@ def render_time_series_tab(df):
                 )
             ])
         ], className="mb-4 shadow-sm"),
-        # ---------------------
 
         # --- DEEP ANALYSIS ---
-        dbc.Card([dbc.CardHeader("🔬 Глубокий анализ одного ряда"), dbc.CardBody([
-            dbc.Row([
-                dbc.Col([html.Label("Date"), dcc.Dropdown(id='ts-date', options=cols)], width=3),
-                dbc.Col([html.Label("Value"), dcc.Dropdown(id='ts-val', options=num)], width=3),
-                
-                # ИЗМЕНЕНИЕ: default value='ORIG'
-                dbc.Col([html.Label("Freq"), dcc.Dropdown(id='ts-freq', options=[{'label':'Original','value':'ORIG'},{'label':'Day','value':'D'},{'label':'Week','value':'W'},{'label':'Month','value':'ME'},{'label':'Year','value':'YE'}], 
-                                                          value='ORIG', clearable=False)], width=2),
-                
-                # Поле для Дифференцирования
-                dbc.Col([html.Label("Diff Order (d)"), dbc.Input(id='ts-diff', type='number', value=0, min=0, max=2)], width=2),
-                
-                dbc.Col([html.Label("Smooth Window"), dbc.Input(id='ts-window', type='number', value=7, min=2)], width=2)
-            ]), 
-            dbc.Button("Run Analysis", id='btn-ts-run', color="primary", className="mt-3 w-100")
-        ])], className="mb-3"),
+        dbc.Card([
+            dbc.CardHeader(
+                make_title_with_info("🔬 Глубокий анализ одного ряда", "decomp-info", "Раскладывает ряд на Тренд (направление), Сезонность (повторы) и Шум (остаток). Строит графики автокорреляции (память ряда).")
+            ),
+            dbc.CardBody([
+                dbc.Row([
+                    dbc.Col([html.Label("Date"), dcc.Dropdown(id='ts-date', options=cols)], width=3),
+                    dbc.Col([html.Label("Value"), dcc.Dropdown(id='ts-val', options=num)], width=3),
+                    dbc.Col([html.Label("Freq"), dcc.Dropdown(id='ts-freq', options=[{'label':'Original','value':'ORIG'},{'label':'Day','value':'D'},{'label':'Week','value':'W'},{'label':'Month','value':'ME'}], value='ORIG', clearable=False)], width=2),
+                    dbc.Col([
+                        make_title_with_info("Diff", "diff-info", "Дифференцирование. 1 = заменить значения на разницу (сегодня - вчера). Убирает тренд."),
+                        dbc.Input(id='ts-diff', type='number', value=0, min=0, max=2)
+                    ], width=2),
+                    dbc.Col([html.Label("Window"), dbc.Input(id='ts-window', type='number', value=7, min=2)], width=2)
+                ]), 
+                dbc.Button("Run Analysis", id='btn-ts-run', color="primary", className="mt-3 w-100")
+            ])
+        ], className="mb-3"),
         
+        # Блок для выводов AI
+        html.Div(id='ts-insight-area', className="mb-3"),
+
         dcc.Loading(html.Div(id='ts-res-area'))
     ])
