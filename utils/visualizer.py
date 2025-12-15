@@ -18,30 +18,58 @@ def _wrap_text(text, width=40):
 # --- PLOTS ---
 
 def create_numeric_plots_detailed(df, col, log_scale=False):
-    clean = df[col].dropna()
-    if log_scale and np.issubdtype(clean.dtype, np.number): 
-        clean = clean[clean > 0]
-        prefix = f"Log({col})"
-    else: 
-        prefix = col
-        
+    clean_original = df[col].dropna()
     template = "plotly_white"
     
-    f1 = px.histogram(clean, x=clean, log_x=log_scale, marginal="box", title=f"<b>Распределение:</b> {prefix}", opacity=0.8, template=template)
-    f1.update_layout(xaxis_title=col, yaxis_title="Count", height=350, margin=dict(l=40, r=40, t=60, b=40))
+    # Данные для гистограммы и ECDF (без изменений)
+    data_for_hist = clean_original
+    prefix = col
+    if log_scale and pd.api.types.is_numeric_dtype(data_for_hist.dtype):
+        prefix = f"Log({col})"
+
+    f1 = px.histogram(data_for_hist, x=data_for_hist, log_x=log_scale, marginal="box", 
+                      title=prefix, opacity=0.8, template=template)
+    f1.update_layout(xaxis_title=col, yaxis_title="Count", height=400, margin=dict(l=40, r=40, t=60, b=40))
     
-    f2 = px.ecdf(clean, x=clean, log_x=log_scale, title="<b>Кумулятивная функция (ECDF)</b>", template=template)
-    f2.update_layout(xaxis_title=col, yaxis_title="Probability", height=350, margin=dict(l=40, r=40, t=60, b=40))
+    f2 = px.ecdf(data_for_hist, x=data_for_hist, log_x=log_scale, title="<b>Кумулятивная функция (ECDF)</b>", template=template)
+    f2.update_layout(xaxis_title=col, yaxis_title="Probability", height=400, margin=dict(l=40, r=40, t=60, b=40))
+
 
     try:
-        if log_scale: clean = np.log1p(clean)
-        (osm, osr), (slope, intercept, r) = stats.probplot(clean, dist="norm")
+        data_for_qq = clean_original.copy()
+
+        if log_scale:
+            data_for_qq = np.log1p(data_for_qq[data_for_qq > 0])
+        
+        data_for_qq.replace([np.inf, -np.inf], np.nan, inplace=True)
+        data_for_qq.dropna(inplace=True)
+
+        if data_for_qq.nunique() < 2:
+            raise ValueError("Недостаточно данных для построения QQ-plot")
+
+        # ТВОЯ РАБОЧАЯ ЛОГИКА
+        (osm, osr), (slope, intercept, r) = stats.probplot(data_for_qq, dist="norm")
+        
         f3 = go.Figure()
-        f3.add_trace(go.Scatter(x=osm, y=osr, mode='markers', name='Data', marker=dict(color='#3498db', alpha=0.6)))
-        f3.add_trace(go.Scatter(x=osm, y=slope*osm+intercept, mode='lines', name='Normal', line=dict(color='#e74c3c', width=2)))
-        f3.update_layout(title="<b>QQ-Plot (Normality)</b>", xaxis_title="Theoretical", yaxis_title="Ordered", template=template, height=350, margin=dict(l=40, r=40, t=60, b=40))
-    except: 
-        f3 = px.scatter(title="QQ Error")
+        f3.add_trace(go.Scatter(x=osm, y=osr, mode='markers', name='Данные', marker=dict(color='#3498db')))
+        f3.add_trace(go.Scatter(x=osm, y=slope * osm + intercept, mode='lines', name='Линия нормы', line=dict(color='red')))
+        
+        f3.update_layout(title="<b>QQ-Plot</b>",
+                        xaxis_title="Теоретические квантили", 
+                        yaxis_title="Квантили данных", 
+                        template=template, height=400, margin=dict(l=40, r=40, t=60, b=40))
+
+    except Exception as e: 
+        # МОЙ БЕЗОПАСНЫЙ БЛОК ОБРАБОТКИ ОШИБОК
+        f3 = go.Figure()
+        f3.update_layout(
+            title="<b>QQ-Plot Ошибка</b>", template=template,
+            xaxis={'visible': False}, yaxis={'visible': False},
+            annotations=[{
+                "text": f"Не удалось построить график:<br><i>{str(e)}</i>",
+                "xref": "paper", "yref": "paper", "showarrow": False, "font": {"size": 12, "color": "red"}
+            }]
+        )
         
     return f1, f2, f3
 
