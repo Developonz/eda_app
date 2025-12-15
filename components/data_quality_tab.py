@@ -3,6 +3,14 @@ import dash_bootstrap_components as dbc
 from utils.visualizer import create_missing_bar, create_missing_matrix, create_nullity_heatmap
 from utils.analyzer import get_nullity_correlation
 
+# Вспомогательная функция для подсказок
+def make_title_with_info(title, info_id, tooltip_text):
+    return html.Div([
+        html.Span(title, className="fw-bold me-2"),
+        html.Span("ℹ️", id=info_id, style={"cursor": "pointer", "fontSize": "1rem", "color": "#17a2b8"}),
+        dbc.Tooltip(tooltip_text, target=info_id, placement="right"),
+    ], className="d-flex align-items-center mb-2")
+
 def render_data_quality_tab(df):
     all_cols = [{'label': c, 'value': c} for c in df.columns]
     num_cols = [{'label': c, 'value': c} for c in df.select_dtypes(include=['number']).columns]
@@ -11,12 +19,11 @@ def render_data_quality_tab(df):
     has_mis = len(mis_list) > 0
     def_mis = mis_list[0]['value'] if has_mis else None
 
-    # --- 1. STRUCTURE (STAIRCASE LAYOUT) ---
+    # --- 1. STRUCTURE ---
     struct = dbc.Card([
         dbc.CardHeader("🏗 Структура и управление"), 
         dbc.CardBody([
             dbc.Row([
-                # Column 1: Rename (Tallest elements)
                 dbc.Col([
                     html.Div([
                         html.H6("Переименовать столбец", className="fw-bold"), 
@@ -26,7 +33,6 @@ def render_data_quality_tab(df):
                     dbc.Button("Переименовать", id='btn-rename', color="dark", className="mt-3 w-100")
                 ], width=4, className="d-flex flex-column justify-content-between"),
                 
-                # Column 2: Dedup (Medium height/content) - Swapped here
                 dbc.Col([
                     html.Div([
                         html.H6(f"Дубликатов строк: {df.duplicated().sum()}", className="fw-bold"), 
@@ -34,12 +40,11 @@ def render_data_quality_tab(df):
                         dcc.Dropdown(id='dup-cols', options=all_cols, multi=True, placeholder="Во всех столбцах (по умолчанию)..."), 
                     ]),
                     dbc.Button("Очистить дубликаты", id='btn-dedup', color="warning", className="mt-3 w-100")
-                ], width=4, className="d-flex flex-column justify-content-between border-start border-end"), # Borders for visual separation
+                ], width=4, className="d-flex flex-column justify-content-between border-start border-end"),
                 
-                # Column 3: Drop (Shortest) - Moved to end for "step down" effect
                 dbc.Col([
                     html.Div([
-                        html.H6("Удалить столбцы", className="fw-bold"), 
+                        html.H6("Массовое удаление", className="fw-bold"), 
                         dcc.Dropdown(id='mgmt-drop-col', options=all_cols, multi=True, placeholder="Выберите столбцы..."), 
                     ]),
                     dbc.Button("Удалить выбранные", id='btn-drop', color="danger", className="mt-3 w-100")
@@ -50,14 +55,16 @@ def render_data_quality_tab(df):
 
     # --- 2. MISSING ---
     mis_ui = dbc.Card([
-        dbc.CardHeader("🧩 Анализ пропусков"), 
+        dbc.CardHeader(
+            make_title_with_info("🧩 Анализ пропусков", "miss-help", "Nullity Correlation показывает связь факта пропуска в одной колонке с другой. Матрица визуализирует паттерны отсутствия данных.")
+        ), 
         dbc.CardBody([
             dbc.Row([
                 dbc.Col(dcc.Graph(figure=create_missing_bar(df), style={'height':'300px'}), width=6), 
                 dbc.Col(dcc.Graph(figure=create_nullity_heatmap(get_nullity_correlation(df)), style={'height':'300px'}), width=6)
             ], className="mb-3"),
             
-            html.H6("Матрица пропусков (Визуализация паттернов)", className="mt-3 fw-bold text-muted"),
+            html.H6("Матрица пропусков", className="mt-3 fw-bold text-muted"),
             dcc.Graph(figure=create_missing_matrix(df), style={'height':'250px'}, id='missing-matrix-graph'),
             html.Hr(),
             
@@ -87,7 +94,9 @@ def render_data_quality_tab(df):
 
     # --- 3. OUTLIERS ---
     out_ui = dbc.Card([
-        dbc.CardHeader("⚡ Диагностика и Лечение Выбросов"), 
+        dbc.CardHeader(
+            make_title_with_info("⚡ Диагностика и Лечение Выбросов", "out-help", "IQR (1.5 размаха) подходит для большинства данных. Z-Score (3 сигмы) — только для нормальных распределений. Винзоризация заменяет аномалии на пороговые значения.")
+        ), 
         dbc.CardBody([
             dbc.Row([
                 dbc.Col([

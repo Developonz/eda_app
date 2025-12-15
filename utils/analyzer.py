@@ -18,9 +18,20 @@ def get_dataset_overview(df):
 def get_variables_summary(df):
     summary = []
     for col in df.columns:
+        dtype_str = str(df[col].dtype)
+        # --- ВОТ ИСПРАВЛЕНИЕ ---
+        # Приводим 'int64', 'float64', 'object' к простым именам
+        simple_type = 'other'
+        if 'int' in dtype_str: simple_type = 'int'
+        elif 'float' in dtype_str: simple_type = 'float'
+        elif 'object' in dtype_str: simple_type = 'str'
+        elif 'datetime' in dtype_str: simple_type = 'datetime'
+        elif 'bool' in dtype_str: simple_type = 'bool'
+        # -------------------------
+
         summary.append({
             "Column": col,
-            "Type": str(df[col].dtype),
+            "Type": simple_type, # Используем простое имя
             "Missing": df[col].isnull().sum(),
             "Missing (%)": round(df[col].isnull().mean() * 100, 1),
             "Unique": df[col].nunique()
