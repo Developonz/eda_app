@@ -9,6 +9,7 @@ import numpy as np
 from utils.data_manager import (parse_upload_and_save, load_data, save_data, rename_column, drop_columns, change_column_type, impute_missing_simple, impute_missing_grouped, remove_duplicates, handle_outliers)
 from utils.analyzer import (get_outlier_details, check_normality, get_top_correlations, perform_dim_reduction, analyze_time_series_deep, calculate_stat_inference, scan_stationarity_batch, analyze_distribution, interpret_time_series_results, analyze_bivariate)
 from utils.visualizer import (create_numeric_plots_detailed, create_categorical_plots_detailed, create_target_corr_plot, create_dim_reduction_plot, create_ts_plots, create_bivariate_plot, create_scree_plot, create_loadings_plot, create_global_correlation_plot, create_outlier_plots, create_missing_matrix)
+from utils.report_generator import generate_pdf_report
 
 # COMPONENTS
 from components.overview_tab import render_overview_tab
@@ -30,8 +31,17 @@ upload_component = html.Div([
 ], style={'border': '2px dashed #3498db', 'borderRadius': '10px', 'backgroundColor': '#f8f9fa', 'padding': '10px', 'cursor': 'pointer'})
 
 upload_area = dbc.Row([
-    dbc.Col(upload_component, width=9),
-    dbc.Col([dbc.Button("💾 Скачать CSV", id="btn-download", color="success", className="h-100 w-100 shadow-sm"), dcc.Download(id="download-dataframe-csv")], width=3)
+    dbc.Col(upload_component, width=8),
+    dbc.Col([
+        dbc.Button("💾 CSV", id="btn-download", color="success", className="h-50 w-100 mb-1 shadow-sm", style={'fontSize': '0.8rem'}),
+        dcc.Download(id="download-dataframe-csv"),
+        
+        dbc.Button("📄 PDF Отчет", id="btn-download-pdf", color="danger", className="h-50 w-100 shadow-sm", style={'fontSize': '0.8rem'}),
+        dcc.Download(id="download-report-pdf"),
+        
+        # Спиннер загрузки, так как генерация PDF занимает время
+        dcc.Loading(id="loading-pdf", type="circle", children=html.Div(id="pdf-dump-div"))
+    ], width=4, className="d-flex flex-column")
 ])
 
 app.layout = html.Div([
@@ -290,6 +300,29 @@ def run_ts(n, d, v, f, w, diff, p):
     insight_text = interpret_time_series_results(res)
     insight_card = dbc.Card([dbc.CardHeader("🤖 AI Анализ"), dbc.CardBody(dcc.Markdown(insight_text))], className="shadow-sm border-info")
     return html.Div([dcc.Graph(figure=f1), html.Hr(), dcc.Graph(figure=f2)]), insight_card
+
+@app.callback(
+    Output("download-report-pdf", "data"),
+    Input("btn-download-pdf", "n_clicks"),
+    [State("file-path", "data"), State('global-context-store', 'data')],
+    prevent_initial_call=True
+)
+def download_pdf_report(n, p, context):
+    if not n or not p:
+        return dash.no_update
+    
+    df = load_data(p)
+    if df is None:
+        return dash.no_update
+    
+    # Генерация PDF байтов
+    try:
+        pdf_bytes = generate_pdf_report(df, context)
+        return dcc.send_bytes(pdf_bytes, filename="eda_report.pdf")
+    except Exception as e:
+        # В идеале здесь нужно выводить Alert, но для скачивания просто не вернем ничего
+        print(f"Error generating PDF: {e}")
+        return dash.no_update
 
 if __name__ == '__main__':
     app.run(debug=True)

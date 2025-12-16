@@ -8,3 +8,5 @@ statsmodels
 scipy
 openpyxl
 pyarrow
+kaleido
+fpdf2
