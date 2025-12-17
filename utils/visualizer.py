@@ -17,29 +17,23 @@ def _wrap_text(text, width=40):
 
 # --- PLOTS ---
 
-def create_numeric_plots_detailed(df, col, log_scale=False):
+def create_numeric_plots_detailed(df, col): # Аргумент log_scale убран
     clean_original = df[col].dropna()
     template = "plotly_white"
     
-    # Данные для гистограммы и ECDF (без изменений)
-    data_for_hist = clean_original
-    prefix = col
-    if log_scale and pd.api.types.is_numeric_dtype(data_for_hist.dtype):
-        prefix = f"Log({col})"
-
-    f1 = px.histogram(data_for_hist, x=data_for_hist, log_x=log_scale, marginal="box", 
-                      title=prefix, opacity=0.8, template=template)
+    # Гистограмма (без log_x)
+    f1 = px.histogram(clean_original, x=clean_original, marginal="box", 
+                      title=col, opacity=0.8, template=template)
     f1.update_layout(xaxis_title=col, yaxis_title="Count", height=400, margin=dict(l=40, r=40, t=60, b=40))
     
-    f2 = px.ecdf(data_for_hist, x=data_for_hist, log_x=log_scale, title="<b>Кумулятивная функция (ECDF)</b>", template=template)
+    # ECDF (без log_x)
+    f2 = px.ecdf(clean_original, x=clean_original, title="<b>Кумулятивная функция (ECDF)</b>", template=template)
     f2.update_layout(xaxis_title=col, yaxis_title="Probability", height=400, margin=dict(l=40, r=40, t=60, b=40))
 
-
+    # QQ-Plot
     try:
         data_for_qq = clean_original.copy()
-
-        if log_scale:
-            data_for_qq = np.log1p(data_for_qq[data_for_qq > 0])
+        # Убрана логика логарифмирования (np.log1p)
         
         data_for_qq.replace([np.inf, -np.inf], np.nan, inplace=True)
         data_for_qq.dropna(inplace=True)
@@ -47,7 +41,6 @@ def create_numeric_plots_detailed(df, col, log_scale=False):
         if data_for_qq.nunique() < 2:
             raise ValueError("Недостаточно данных для построения QQ-plot")
 
-        # ТВОЯ РАБОЧАЯ ЛОГИКА
         (osm, osr), (slope, intercept, r) = stats.probplot(data_for_qq, dist="norm")
         
         f3 = go.Figure()
@@ -60,7 +53,6 @@ def create_numeric_plots_detailed(df, col, log_scale=False):
                         template=template, height=400, margin=dict(l=40, r=40, t=60, b=40))
 
     except Exception as e: 
-        # МОЙ БЕЗОПАСНЫЙ БЛОК ОБРАБОТКИ ОШИБОК
         f3 = go.Figure()
         f3.update_layout(
             title="<b>QQ-Plot Ошибка</b>", template=template,
@@ -202,20 +194,43 @@ def create_target_corr_plot(corr):
     return f
 
 def create_bivariate_plot(df, x_col, y_col, color_col=None):
-    if x_col == y_col: return px.histogram(df, x=x_col, color=color_col, title=f"Dist: {x_col}")
-    cols = [c for c in [x_col, y_col, color_col] if c]; d = df[cols].dropna()
-    if len(d)>5000: d = d.sample(5000)
+    # Если переменные совпадают — просто строим гистограмму распределения
+    if x_col == y_col: 
+        return px.histogram(df, x=x_col, color=color_col, title=f"Dist: {x_col}")
+    
+    # --- ИСПРАВЛЕНИЕ: Убираем дубликаты колонок через set() ---
+    # Это предотвращает ошибку, если x_col и color_col совпадают
+    cols = list(set([c for c in [x_col, y_col, color_col] if c]))
+    
+    d = df[cols].dropna()
+    
+    if len(d) > 5000: 
+        d = d.sample(5000)
     
     template = "plotly_white"
-    xn, yn = pd.api.types.is_numeric_dtype(d[x_col]), pd.api.types.is_numeric_dtype(d[y_col])
     
+    # Проверяем типы данных
+    xn = pd.api.types.is_numeric_dtype(d[x_col])
+    yn = pd.api.types.is_numeric_dtype(d[y_col])
+    
+    # 1. Число vs Число -> Scatter Plot
     if xn and yn: 
-        return px.scatter(d, x=x_col, y=y_col, color=color_col, trendline="ols" if not color_col else None, 
-                          marginal_x="histogram", marginal_y="histogram", title=f"<b>Scatter:</b> {y_col} vs {x_col}", opacity=0.7, template=template)
-    if (xn and not yn) or (not xn and yn): 
-        return px.box(d, x=x_col, y=y_col, color=color_col, title=f"<b>Boxplot:</b> {y_col} by {x_col}", template=template)
+        return px.scatter(d, x=x_col, y=y_col, color=color_col, 
+                          trendline="ols" if not color_col else None, 
+                          marginal_x="histogram", marginal_y="histogram", 
+                          title=f"<b>Scatter:</b> {y_col} vs {x_col}", 
+                          opacity=0.7, template=template)
     
-    return px.imshow(pd.crosstab(d[x_col], d[y_col]), text_auto=True, aspect="auto", title=f"<b>Heatmap:</b> {y_col} vs {x_col}", template=template)
+    # 2. Число vs Категория -> Boxplot
+    if (xn and not yn) or (not xn and yn): 
+        return px.box(d, x=x_col, y=y_col, color=color_col, 
+                      title=f"<b>Boxplot:</b> {y_col} by {x_col}", 
+                      template=template)
+    
+    # 3. Категория vs Категория -> Heatmap (Crosstab)
+    return px.imshow(pd.crosstab(d[x_col], d[y_col]), text_auto=True, aspect="auto", 
+                     title=f"<b>Heatmap:</b> {y_col} vs {x_col}", 
+                     template=template)
 
 def create_outlier_plots(df, col, mask, lower, upper):
     temp = df[[col]].copy()

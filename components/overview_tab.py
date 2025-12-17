@@ -7,7 +7,7 @@ def render_overview_tab(df):
     summary_df = get_variables_summary(df)
     all_cols_options = [{'label': c, 'value': c} for c in df.columns]
 
-    # --- KPI и Наблюдения (без изменений) ---
+    # --- KPI (без изменений) ---
     def create_kpi(title, value, color, icon):
         return dbc.Col(dbc.Card([dbc.CardBody([dbc.Row([
             dbc.Col(html.I(className=icon), width=3, style={'fontSize': '2rem', 'color': color}),
@@ -20,9 +20,29 @@ def render_overview_tab(df):
         create_kpi("Дубликаты", metrics['duplicates'], "#ffc107" if metrics['duplicates'] > 0 else "#198754", "bi bi-files"),
     ], className="mb-2")
 
+    # --- БЛОК НАБЛЮДЕНИЙ (без изменений) ---
     raw_obs = generate_quick_observations(df)
-    obs_elements = [dbc.Alert(o['msg'], color=o['type'], className="mb-2 p-2", style={"fontSize": "0.9rem"}) for o in raw_obs]
-    obs_card = dbc.Card([dbc.CardHeader("💡 Автоматические наблюдения"), dbc.CardBody(obs_elements)], className="mb-4 shadow-sm")
+    type_order = {"danger": 0, "warning": 1, "info": 2, "success": 3}
+    raw_obs.sort(key=lambda x: type_order.get(x['type'], 99))
+
+    obs_elements = []
+    for o in raw_obs:
+        badge_color = "danger" if o['type'] == "danger" else ("warning" if o['type'] == "warning" else ("info" if o['type'] == "info" else "success"))
+        text_color = "dark" if o['type'] == "warning" else "light"
+        
+        item = dbc.ListGroupItem([
+            html.Div([
+                html.H6(o['col'], className="mb-0 fw-bold me-2", style={'minWidth': '120px'}),
+                dbc.Badge(o['badge'], color=badge_color, text_color=text_color, className="me-2 rounded-pill"),
+                html.Span(o['msg'], style={'fontSize': '0.9rem', 'color': '#555'})
+            ], className="d-flex align-items-center flex-wrap")
+        ], color="light" if o['type'] == "info" else "")
+        obs_elements.append(item)
+
+    obs_card = dbc.Card([
+        dbc.CardHeader("🔔 Alerts & Observations"), 
+        dbc.ListGroup(obs_elements, flush=True, style={'maxHeight': '400px', 'overflowY': 'auto'})
+    ], className="mb-4 shadow-sm border-0")
 
     # --- Настройки контекста (без изменений) ---
     dataset_type_card = dbc.Card([dbc.CardHeader("⚙️ Настройки контекста"), dbc.CardBody([
@@ -32,7 +52,7 @@ def render_overview_tab(df):
         ])
     ])], className="mb-4 shadow-sm")
 
-    # --- ВОЗВРАЩАЕМ ОТДЕЛЬНУЮ КАРТОЧКУ "ИЗМЕНЕНИЕ ТИПОВ" ---
+    # --- TYPE CHANGE (без изменений) ---
     type_change_card = dbc.Card([
         dbc.CardHeader("🛠 Изменение типов данных"),
         dbc.CardBody([
@@ -52,7 +72,7 @@ def render_overview_tab(df):
                     ])
                 ], width=4),
                 dbc.Col([
-                    html.Label("Действие", className="fw-bold text-white"), # Пустой label для выравнивания
+                    html.Label("Действие", className="fw-bold text-white"), 
                     dbc.Button("Применить", id='btn-ov-type-apply', color="primary", className="w-100")
                 ], width=4, className="d-flex flex-column justify-content-end")
             ], align="end"),
@@ -60,7 +80,7 @@ def render_overview_tab(df):
         ])
     ], className="mb-4 shadow-sm")
 
-    # --- СЛОВАРЬ (ПРОСТО ТАБЛИЦА ДЛЯ ЧТЕНИЯ) ---
+    # --- СЛОВАРЬ (без изменений) ---
     dictionary_card = dbc.Card([
         dbc.CardHeader("📖 Словарь переменных"),
         dbc.CardBody([
@@ -76,7 +96,23 @@ def render_overview_tab(df):
         ])
     ], className="mb-4 shadow-sm")
 
-    # --- Пример данных (без изменений) ---
-    head = dbc.Card([dbc.CardHeader("Пример данных"), dbc.CardBody(dbc.Table.from_dataframe(df.head(), striped=True, bordered=True, hover=True, responsive=True))], className="mb-4 shadow-sm")
+    # --- ИСПРАВЛЕННАЯ ТАБЛИЦА (Пример данных) ---
+    head = dbc.Card([
+        dbc.CardHeader("Пример данных"), 
+        dbc.CardBody(
+            html.Div(
+                dbc.Table.from_dataframe(
+                    df.head(), 
+                    striped=True, 
+                    bordered=True, 
+                    hover=True, 
+                    responsive=True, 
+                    size='sm',  # <-- Сделали таблицу компактной (уменьшили отступы)
+                    className="mb-0"
+                ),
+                style={'fontSize': '0.85rem'} # <-- Уменьшили шрифт
+            )
+        )
+    ], className="mb-4 shadow-sm")
 
-    return html.Div([kpi, dataset_type_card, obs_card, type_change_card, dictionary_card, head])
+    return html.Div([kpi, obs_card, dataset_type_card, type_change_card, dictionary_card, head])

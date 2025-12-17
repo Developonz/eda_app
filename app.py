@@ -190,41 +190,55 @@ def update_out_viz(c, m, t, p, s):
     stats_ui = html.Div([html.Span(f"Выбросов: {st['count']} ({st['pct']}%)", className="fw-bold text-danger"), html.Br(), html.Small(f"Границы: {st['lower']} ... {st['upper']}")])
     return stats_ui, fig, outliers_df.to_dict('records'), cols, style_cond
 
-# --- UNIVARIATE ANALYSIS ---
-@app.callback([Output('uni-content', 'children'), Output('uni-insight-text', 'children')], 
-              [Input('uni-col', 'value'), Input('uni-log-switch', 'value')], 
+@app.callback(Output('uni-content', 'children'), 
+              [Input('uni-col', 'value')], 
               [State('file-path', 'data')])
-def update_uni(c, l, p):
-    if not c or not p: return html.Div(), "Нет данных"
-    df = load_data(p); use_log = 'log' in l if l else False
+def update_uni(c, p):
+    if not c or not p: return html.Div()
+    df = load_data(p)
     
-    insight_text = ""
-    if pd.api.types.is_numeric_dtype(df[c]):
-        lines = analyze_distribution(df, c)
-        insight_text = "\n\n".join(lines)
-    else:
-        insight_text = f"**Категориальная переменная.**\n\nУникальных значений: {df[c].nunique()}.\nСамое частое: '{df[c].mode()[0]}'."
-
     content = html.Div()
+    
     if pd.api.types.is_numeric_dtype(df[c]) and not pd.api.types.is_bool_dtype(df[c]):
-        f1, f2, f3 = create_numeric_plots_detailed(df, c, use_log)
+        # Убрали аргумент use_log
+        f1, f2, f3 = create_numeric_plots_detailed(df, c)
+        
         d = df[c].describe()
         norm = check_normality(df, c)
-        
         is_norm = norm['is_normal']
+        
         norm_card = dbc.Card([dbc.CardBody([
             html.H6("Тест на нормальность", className="card-title text-muted mb-1"),
             html.H4(norm['msg'], className=f"mb-0 {'text-success' if is_norm else 'text-danger'}"),
             html.Small(f"p-value: {norm['p']}", className="text-muted")
         ])], className=f"mb-3 shadow-sm border-{ 'success' if is_norm else 'danger' }")
 
-        stats_table = dbc.Table.from_dataframe(pd.DataFrame([{"Metric": k, "Value": round(v,2)} for k,v in d.items()]), striped=True, size="sm", bordered=False)
-        content = html.Div([dbc.Row([dbc.Col(dcc.Graph(figure=f1, style={'height':'350px'}), width=8), dbc.Col([norm_card, html.H6("Статистика", className="mt-3"), stats_table], width=4)]), dbc.Row([dbc.Col(dcc.Graph(figure=f3, style={'height':'350px'}), width=6), dbc.Col(dcc.Graph(figure=f2, style={'height':'350px'}), width=6)])])
+        stats_table = dbc.Table.from_dataframe(
+            pd.DataFrame([{"Metric": k, "Value": round(v,2)} for k,v in d.items()]), 
+            striped=True, size="sm", bordered=False
+        )
+        
+        content = html.Div([
+            dbc.Row([
+                dbc.Col(dcc.Graph(figure=f1, style={'height':'350px'}), width=8), 
+                dbc.Col([norm_card, html.H6("Статистика", className="mt-3"), stats_table], width=4)
+            ]), 
+            dbc.Row([
+                dbc.Col(dcc.Graph(figure=f3, style={'height':'350px'}), width=6), 
+                dbc.Col(dcc.Graph(figure=f2, style={'height':'350px'}), width=6)
+            ])
+        ])
     else:
         f1, f2 = create_categorical_plots_detailed(df, c)
-        content = html.Div([dbc.Row([dbc.Col(dcc.Graph(figure=f1, style={'height':'400px'}), width=8), dbc.Col(dcc.Graph(figure=f2, style={'height':'400px'}), width=4)])])
+        content = html.Div([
+            dbc.Row([
+                dbc.Col(dcc.Graph(figure=f1, style={'height':'400px'}), width=8), 
+                dbc.Col(dcc.Graph(figure=f2, style={'height':'400px'}), width=4)
+            ])
+        ])
     
-    return content, insight_text
+    # Возвращаем только content, без insight_text
+    return content
 
 # --- TARGET ANALYSIS ---
 @app.callback([Output('target-corr-mini', 'figure'), Output('target-main-plot', 'figure'), Output('target-stats-card', 'children')], 
@@ -294,12 +308,24 @@ def update_ts_scanner(n, date_col, freq, p):
 )
 def run_ts(n, d, v, f, w, diff, p):
     if not n: return html.Div(), html.Div()
+    
     res = analyze_time_series_deep(load_data(p), d, v, f, int(w), int(diff) if diff else 0)
-    if "error" in res: return dbc.Alert(res['error'], color="danger"), html.Div()
+    
+    if "error" in res: 
+        return dbc.Alert(res['error'], color="danger"), html.Div()
+    
     f1, f2 = create_ts_plots(res)
+    
+    # Получаем короткий текст
     insight_text = interpret_time_series_results(res)
-    insight_card = dbc.Card([dbc.CardHeader("🤖 AI Анализ"), dbc.CardBody(dcc.Markdown(insight_text))], className="shadow-sm border-info")
-    return html.Div([dcc.Graph(figure=f1), html.Hr(), dcc.Graph(figure=f2)]), insight_card
+    
+    # ИСПРАВЛЕНИЕ: Вместо карточки с заголовком используем простой Alert
+    # Если стационарен (зеленая галочка) - цвет success, иначе warning
+    alert_color = "success" if "✅" in insight_text else "warning"
+    
+    simple_alert = dbc.Alert(dcc.Markdown(insight_text), color=alert_color, className="mb-3 fw-bold")
+    
+    return html.Div([dcc.Graph(figure=f1), html.Hr(), dcc.Graph(figure=f2)]), simple_alert
 
 @app.callback(
     Output("download-report-pdf", "data"),

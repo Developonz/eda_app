@@ -38,48 +38,131 @@ def get_variables_summary(df):
         })
     return pd.DataFrame(summary)
 
-# --- НОВАЯ УМНАЯ ЛОГИКА НАБЛЮДЕНИЙ ---
 def generate_quick_observations(df):
     obs = []
-    
-    # 1. Дубликаты
-    dup_count = df.duplicated().sum()
-    if dup_count > 0:
-        obs.append({"type": "warning", "msg": f"⚠️ Найдено {dup_count} полных дубликатов строк. Это может исказить статистику."})
+    rows = len(df)
+    if rows == 0: return []
 
-    # 2. Пропуски
-    empty_cols = [c for c in df.columns if df[c].isnull().mean() > 0.5]
-    if empty_cols:
-        obs.append({"type": "danger", "msg": f"❌ Колонки почти пустые (>50% пропусков): {', '.join(empty_cols[:3])}..."})
+    # 1. DUPLICATES (Дубликаты строк)
+    dup_rows = df.duplicated().sum()
+    if dup_rows > 0:
+        obs.append({
+            "col": "Dataset", 
+            "type": "danger", 
+            "badge": "Duplicates",
+            "msg": f"Обнаружено {dup_rows} ({dup_rows/rows:.1%}) полных дубликатов строк."
+        })
 
-    # 3. Константы
-    const_cols = [c for c in df.columns if df[c].nunique() <= 1]
-    if const_cols:
-        obs.append({"type": "warning", "msg": f"🛑 Константные колонки (не несут информации): {', '.join(const_cols[:3])}..."})
+    # 2. CORRELATIONS (Высокая корреляция - Мультиколлинеарность)
+    # Считаем только для numeric, чтобы не зависало
+    try:
+        num_cols = df.select_dtypes(include=['number']).columns
+        if len(num_cols) > 1:
+            # Если данных слишком много, берем семпл для скорости
+            df_corr = df[num_cols].sample(min(rows, 10000)) if rows > 10000 else df[num_cols]
+            corr_matrix = df_corr.corr().abs()
+            # Берем верхний треугольник, чтобы не дублировать (A-B и B-A)
+            upper = corr_matrix.where(np.triu(np.ones(corr_matrix.shape), k=1).astype(bool))
+            
+            # Ищем корреляции > 0.95
+            to_drop = [column for column in upper.columns if any(upper[column] > 0.95)]
+            
+            for col in to_drop:
+                # Находим с кем коррелирует
+                correlated_with = upper.index[upper[col] > 0.95].tolist()
+                obs.append({
+                    "col": col,
+                    "type": "warning",
+                    "badge": "High Correlation",
+                    "msg": f"Сильно коррелирует с: {', '.join(correlated_with)}. (Мультиколлинеарность)"
+                })
+    except:
+        pass # Игнорируем ошибки корреляции, если данные грязные
 
-    # 4. Подозрительные ID (высокая кардинальность)
-    # Если колонка текстовая/целая, и уникальных значений почти столько же, сколько строк
-    id_like = [c for c in df.select_dtypes(include=['object', 'int']).columns 
-               if df[c].nunique() > len(df) * 0.95 and len(df) > 50 and c not in ['Date', 'Time', 'Id', 'ID']]
-    if id_like:
-        obs.append({"type": "info", "msg": f"🔑 Похоже на идентификаторы (ID): {', '.join(id_like[:3])}. Обычно их исключают из обучения."})
+    # 3. COLUMN LEVEL CHECKS
+    for col in df.columns:
+        series = df[col]
+        n_unique = series.nunique()
+        n_missing = series.isnull().sum()
+        pct_missing = n_missing / rows
+        
+        # A. CONSTANT (Константа)
+        if n_unique <= 1 and n_missing < rows:
+            val = series.dropna().iloc[0] if n_unique == 1 else "NaN"
+            obs.append({
+                "col": col, "type": "danger", "badge": "Constant",
+                "msg": f"Имеет единственное значение: '{val}'."
+            })
+            continue # Если константа, дальше не проверяем
 
-    # 5. Дисбаланс классов (для категорий)
-    cat_cols = df.select_dtypes(include=['object', 'category']).columns
-    for c in cat_cols:
-        if df[c].nunique() < 20: # Проверяем только если категорий не слишком много
-            top_freq = df[c].value_counts(normalize=True).iloc[0]
-            if top_freq > 0.90:
-                obs.append({"type": "warning", "msg": f"⚖️ Сильный дисбаланс в '{c}': одно значение занимает {top_freq:.1%} данных."})
+        # B. MISSING (Пропуски)
+        if pct_missing > 0.5: # Более 50%
+            obs.append({
+                "col": col, "type": "danger", "badge": "Missing",
+                "msg": f"Пропущено {pct_missing:.1%} данных."
+            })
+        elif n_missing > 0:
+            obs.append({
+                "col": col, "type": "info", "badge": "Missing",
+                "msg": f"Имеет {n_missing} ({pct_missing:.1%}) пропусков."
+            })
 
-    # 6. Скошенность (для чисел)
-    num_cols = df.select_dtypes(include=['number']).columns
-    skewed = [c for c in num_cols if abs(df[c].skew()) > 3]
-    if skewed:
-        obs.append({"type": "info", "msg": f"📈 Сильная асимметрия (Skew) в колонках: {', '.join(skewed[:3])}. Попробуйте логарифмирование."})
+        # C. HIGH CARDINALITY (Много уникальных - для строк)
+        if pd.api.types.is_object_dtype(series) or pd.api.types.is_categorical_dtype(series):
+            # Если уникальных значений почти столько же сколько строк (но не 1 в 1)
+            pct_unique = n_unique / rows
+            if n_unique == rows:
+                obs.append({
+                    "col": col, "type": "success", "badge": "Unique Key",
+                    "msg": "Все значения уникальны. Возможный ID/Primary Key."
+                })
+            elif pct_unique > 0.9 and rows > 50:
+                obs.append({
+                    "col": col, "type": "warning", "badge": "High Cardinality",
+                    "msg": f"Очень много уникальных значений ({n_unique}). Не рекомендуется для группировки."
+                })
+
+        # D. NUMERIC CHECKS
+        if pd.api.types.is_numeric_dtype(series):
+            # Zeros (Нули)
+            n_zeros = (series == 0).sum()
+            pct_zeros = n_zeros / rows
+            
+            # Игнорируем, если колонка бинарная (состоит только из 0 и 1)
+            is_binary = n_unique == 2 and set(series.dropna().unique()) <= {0, 1}
+            
+            if not is_binary and pct_zeros > 0.1: # Больше 10% нулей
+                obs.append({
+                    "col": col, "type": "info", "badge": "Zeros",
+                    "msg": f"Содержит {pct_zeros:.1%} нулей."
+                })
+            
+            # Negatives (Отрицательные - опционально, иногда полезно знать)
+            # n_neg = (series < 0).sum()
+            # if n_neg > 0: ... (можно добавить, если нужно)
+
+            # Infinite
+            n_inf = np.isinf(series).sum()
+            if n_inf > 0:
+                obs.append({
+                    "col": col, "type": "danger", "badge": "Infinite",
+                    "msg": f"Содержит {n_inf} бесконечных значений (inf)."
+                })
+
+            # Skewness (Только экстремальная, чтобы не раздражать)
+            # Обычный порог 3, мы ставим 20, чтобы ловить только совсем 'улетевшие' хвосты
+            skew = series.skew()
+            if abs(skew) > 20: 
+                obs.append({
+                    "col": col, "type": "warning", "badge": "Skewed",
+                    "msg": f"Экстремальная асимметрия (skew={skew:.1f}). Рекомендуется логарифмирование."
+                })
 
     if not obs:
-        obs.append({"type": "success", "msg": "✅ Явных структурных проблем в данных не обнаружено."})
+        obs.append({
+            "col": "Dataset", "type": "success", "badge": "Clean",
+            "msg": "Явных проблем в структуре данных не обнаружено."
+        })
         
     return obs
 
@@ -196,29 +279,73 @@ def get_top_correlations(df, target_col, n=10):
     return corr
 
 def calculate_stat_inference(df, x_col, y_col):
-    if x_col == y_col: return {"test": "Идентичность", "stat": 1.0, "p": 0.0, "msg": "Переменные совпадают", "sig": True}
+    if x_col == y_col: 
+        return {"test": "Идентичность", "stat": 1.0, "p": 0.0, "msg": "Переменные совпадают", "sig": True}
+    
     cols = list(set([x_col, y_col]))
     df_clean = df[cols].dropna()
-    if len(df_clean) < 5: return {"test": "N/A", "p": 1.0, "msg": "Мало данных", "sig": False}
+    
+    if len(df_clean) < 5: 
+        return {"test": "N/A", "p": 1.0, "msg": "Мало данных", "sig": False}
 
     is_x_num = pd.api.types.is_numeric_dtype(df_clean[x_col])
     is_y_num = pd.api.types.is_numeric_dtype(df_clean[y_col])
 
+    # 1. Число vs Число (Корреляция Пирсона)
     if is_x_num and is_y_num:
         r, p = stats.pearsonr(df_clean[x_col], df_clean[y_col])
-        return {"test": "Pearson", "stat": round(r, 3), "p": round(p, 5), "msg": "Линейная связь" if p < 0.05 else "Связь не значима", "sig": p < 0.05}
+        return {
+            "test": "Pearson", 
+            "stat": round(r, 3), 
+            "p": round(p, 5), 
+            "msg": "Линейная связь" if p < 0.05 else "Связь не значима", 
+            "sig": p < 0.05
+        }
 
-    cat, num = (x_col, y_col) if not is_x_num else (y_col, x_col)
-    groups = [group[num].values for name, group in df_clean.groupby(cat)]
-    
-    if len(groups) < 2: return {"test": "Error", "p": 1, "msg": "Меньше 2 групп", "sig": False}
-    if len(groups) == 2:
-        stat, p = stats.ttest_ind(groups[0], groups[1], equal_var=False)
-        test_name = "T-test"
+    # 2. Категория vs Категория (Хи-квадрат) - ДОБАВЛЕНО ЧТОБЫ ИСПРАВИТЬ ОШИБКУ
+    elif not is_x_num and not is_y_num:
+        # Строим таблицу сопряженности
+        contingency_table = pd.crosstab(df_clean[x_col], df_clean[y_col])
+        # Если таблица слишком маленькая
+        if contingency_table.size < 4:
+            return {"test": "Chi2", "stat": 0, "p": 1, "msg": "Мало категорий", "sig": False}
+            
+        chi2, p, dof, expected = stats.chi2_contingency(contingency_table)
+        return {
+            "test": "Chi-Square", 
+            "stat": round(chi2, 3), 
+            "p": round(p, 5), 
+            "msg": "Зависимость есть" if p < 0.05 else "Независимы", 
+            "sig": p < 0.05
+        }
+
+    # 3. Число vs Категория (T-test / ANOVA)
     else:
-        stat, p = stats.f_oneway(*groups)
-        test_name = "ANOVA"
-    return {"test": test_name, "stat": round(stat, 3), "p": round(p, 5), "msg": "Различия значимы" if p < 0.05 else "Случайны", "sig": p < 0.05}
+        cat, num = (x_col, y_col) if not is_x_num else (y_col, x_col)
+        
+        # Группируем числовые значения по категориям
+        groups = [group[num].values for name, group in df_clean.groupby(cat)]
+        
+        # Удаляем пустые группы
+        groups = [g for g in groups if len(g) > 1]
+        
+        if len(groups) < 2: 
+            return {"test": "Error", "p": 1, "msg": "Меньше 2 групп", "sig": False}
+        
+        if len(groups) == 2:
+            stat, p = stats.ttest_ind(groups[0], groups[1], equal_var=False)
+            test_name = "T-test"
+        else:
+            stat, p = stats.f_oneway(*groups)
+            test_name = "ANOVA"
+            
+        return {
+            "test": test_name, 
+            "stat": round(stat, 3), 
+            "p": round(p, 5), 
+            "msg": "Различия значимы" if p < 0.05 else "Случайны", 
+            "sig": p < 0.05
+        }
 
 # --- MULTIDIMENSIONAL ---
 def perform_dim_reduction(df, method='PCA', hue_col=None):
@@ -402,41 +529,15 @@ def analyze_bivariate(df, col_x, col_y):
                f"\n\n**Вывод:** {sig_text}."
     
 
-# --- НОВАЯ ФУНКЦИЯ: Интерпретация Временного Ряда ---
 def interpret_time_series_results(res):
-    """Генерирует описание результатов анализа временного ряда"""
     if "error" in res:
-        return f"❌ Ошибка анализа: {res['error']}"
+        return f"Ошибка: {res['error']}"
     
-    lines = []
-    
-    # 1. Стационарность (ADF Test)
-    adf = res['adf']
-    is_stat = adf['is_stat']
-    p_val = adf['p']
+    # Только проверка стационарности
+    is_stat = res['adf']['is_stat']
+    p_val = res['adf']['p']
     
     if is_stat:
-        lines.append(f"✅ **Стационарность:** Ряд стационарен (p-value={p_val}). Его свойства (среднее, дисперсия) не меняются со временем. Это хорошо для прогнозирования.")
+        return f"✅ **Стационарность:** Ряд стационарен (p-value={p_val})."
     else:
-        lines.append(f"⚠️ **Стационарность:** Ряд НЕ стационарен (p-value={p_val}). \n*Причина:* Скорее всего, есть тренд или меняющаяся дисперсия.\n*Совет:* Попробуйте увеличить параметр 'Diff Order' до 1.")
-
-    # 2. Тренд и Сезонность (из декомпозиции)
-    # Оцениваем силу тренда через стандартное отклонение
-    trend_std = res['trend'].std()
-    resid_std = res['resid'].std()
-    
-    if trend_std > resid_std:
-        lines.append(f"📈 **Тренд:** Обнаружен выраженный тренд. Данные глобально растут или падают.")
-    else:
-        lines.append(f"➡️ **Тренд:** Явного тренда нет, колебания выглядят случайными или циклическими.")
-        
-    # 3. Аномалии
-    anom_count = len(res['anomalies'])
-    if anom_count > 0:
-        top_anoms = res['anomalies'].abs().sort_values(ascending=False).head(3)
-        dates = [str(d.date()) for d in top_anoms.index]
-        lines.append(f"⚡ **Аномалии:** Найдено {anom_count} точек, которые выбиваются из нормального ритма (Residuals > 3 sigma).\nСамые сильные выбросы были: {', '.join(dates)}.")
-    else:
-        lines.append(f"yw **Аномалии:** Явных аномалий не обнаружено, ряд ведет себя предсказуемо.")
-
-    return "\n\n".join(lines)
+        return f"⚠️ **Стационарность:** Ряд НЕ стационарен (p-value={p_val})."
