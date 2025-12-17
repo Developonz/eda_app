@@ -13,12 +13,12 @@ def render_time_series_tab(df, default_date_col=None): # <--- Принимаем
         if candidates: default_date_col = candidates[0]
 
     return html.Div([
-        html.H4("⏳ Лаборатория Времени"),
+        html.H4("Лаборатория Времени"),
         
         # --- BATCH SCANNER ---
         dbc.Card([
             dbc.CardHeader(
-                make_title_with_info("🔍 Сканер Стационарности (Batch)", "stat-info", "Тест Дики-Фуллера для множества колонок. Ищет ряды, свойства которых (среднее, дисперсия) не меняются со временем.")
+                make_title_with_info("Сканер Стационарности (Batch)", "stat-info", "Тест Дики-Фуллера для множества колонок. Ищет ряды, свойства которых (среднее, дисперсия) не меняются со временем.")
             ),
             dbc.CardBody([
                 dbc.Row([
@@ -42,7 +42,7 @@ def render_time_series_tab(df, default_date_col=None): # <--- Принимаем
         # --- DEEP ANALYSIS ---
         dbc.Card([
             dbc.CardHeader(
-                make_title_with_info("🔬 Глубокий анализ одного ряда", "decomp-info", "STL Декомпозиция: разделяет ряд на Тренд, Сезонность и Остаток (шум). Помогает найти аномалии в остатках.")
+                make_title_with_info("Глубокий анализ одного ряда", "decomp-info", "STL Декомпозиция: разделяет ряд на Тренд, Сезонность и Остаток (шум). Помогает найти аномалии в остатках.")
             ),
             dbc.CardBody([
                 dbc.Row([

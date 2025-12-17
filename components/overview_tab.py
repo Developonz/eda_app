@@ -43,8 +43,24 @@ def render_overview_tab(df):
 
     dataset_type_card = dbc.Card([dbc.CardHeader("Настройки контекста"), dbc.CardBody([
         dbc.Row([
-            dbc.Col([html.Label("Тип данных:", className="fw-bold"), dcc.Dropdown(id='dataset-type-selector', options=[{'label': 'Стандартный', 'value': 'standard'}, {'label': 'Временной ряд', 'value': 'ts'}, {'label': 'Панельные', 'value': 'panel'}], value='standard', clearable=False)], width=6),
-            dbc.Col([html.Div(id='ts-col-selector-container', style={'display': 'none'}, children=[html.Label("Колонка времени:", className="fw-bold"), dcc.Dropdown(id='global-time-col', options=all_cols_options, placeholder="Выберите дату...")])], width=6)
+            dbc.Col([
+                html.Label("Тип данных:", className="fw-bold"), 
+                dcc.Dropdown(
+                    id='dataset-type-selector', 
+                    options=[
+                        {'label': 'Стандартный', 'value': 'standard'}, 
+                        {'label': 'Временной ряд', 'value': 'ts'}
+                    ], 
+                    value='standard', 
+                    clearable=False
+                )
+            ], width=6),
+            dbc.Col([
+                html.Div(id='ts-col-selector-container', style={'display': 'none'}, children=[
+                    html.Label("Колонка времени:", className="fw-bold"), 
+                    dcc.Dropdown(id='global-time-col', options=all_cols_options, placeholder="Выберите дату...")
+                ])
+            ], width=6)
         ])
     ])], className="mb-4 shadow-sm")
 
