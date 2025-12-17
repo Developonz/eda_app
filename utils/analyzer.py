@@ -7,7 +7,6 @@ from sklearn.preprocessing import StandardScaler
 from statsmodels.tsa.seasonal import seasonal_decompose
 from statsmodels.tsa.stattools import adfuller, acf, pacf
 
-# --- BASICS ---
 def get_dataset_overview(df):
     return {
         "rows": df.shape[0], "cols": df.shape[1],
@@ -19,19 +18,16 @@ def get_variables_summary(df):
     summary = []
     for col in df.columns:
         dtype_str = str(df[col].dtype)
-        # --- ВОТ ИСПРАВЛЕНИЕ ---
-        # Приводим 'int64', 'float64', 'object' к простым именам
         simple_type = 'other'
         if 'int' in dtype_str: simple_type = 'int'
         elif 'float' in dtype_str: simple_type = 'float'
         elif 'object' in dtype_str: simple_type = 'str'
         elif 'datetime' in dtype_str: simple_type = 'datetime'
         elif 'bool' in dtype_str: simple_type = 'bool'
-        # -------------------------
 
         summary.append({
             "Column": col,
-            "Type": simple_type, # Используем простое имя
+            "Type": simple_type,
             "Missing": df[col].isnull().sum(),
             "Missing (%)": round(df[col].isnull().mean() * 100, 1),
             "Unique": df[col].nunique()
@@ -43,7 +39,6 @@ def generate_quick_observations(df):
     rows = len(df)
     if rows == 0: return []
 
-    # 1. DUPLICATES (Дубликаты строк)
     dup_rows = df.duplicated().sum()
     if dup_rows > 0:
         obs.append({
@@ -53,22 +48,15 @@ def generate_quick_observations(df):
             "msg": f"Обнаружено {dup_rows} ({dup_rows/rows:.1%}) полных дубликатов строк."
         })
 
-    # 2. CORRELATIONS (Высокая корреляция - Мультиколлинеарность)
-    # Считаем только для numeric, чтобы не зависало
     try:
         num_cols = df.select_dtypes(include=['number']).columns
         if len(num_cols) > 1:
-            # Если данных слишком много, берем семпл для скорости
             df_corr = df[num_cols].sample(min(rows, 10000)) if rows > 10000 else df[num_cols]
             corr_matrix = df_corr.corr().abs()
-            # Берем верхний треугольник, чтобы не дублировать (A-B и B-A)
             upper = corr_matrix.where(np.triu(np.ones(corr_matrix.shape), k=1).astype(bool))
             
-            # Ищем корреляции > 0.95
             to_drop = [column for column in upper.columns if any(upper[column] > 0.95)]
-            
             for col in to_drop:
-                # Находим с кем коррелирует
                 correlated_with = upper.index[upper[col] > 0.95].tolist()
                 obs.append({
                     "col": col,
@@ -77,26 +65,23 @@ def generate_quick_observations(df):
                     "msg": f"Сильно коррелирует с: {', '.join(correlated_with)}. (Мультиколлинеарность)"
                 })
     except:
-        pass # Игнорируем ошибки корреляции, если данные грязные
+        pass
 
-    # 3. COLUMN LEVEL CHECKS
     for col in df.columns:
         series = df[col]
         n_unique = series.nunique()
         n_missing = series.isnull().sum()
         pct_missing = n_missing / rows
         
-        # A. CONSTANT (Константа)
         if n_unique <= 1 and n_missing < rows:
             val = series.dropna().iloc[0] if n_unique == 1 else "NaN"
             obs.append({
                 "col": col, "type": "danger", "badge": "Constant",
                 "msg": f"Имеет единственное значение: '{val}'."
             })
-            continue # Если константа, дальше не проверяем
+            continue
 
-        # B. MISSING (Пропуски)
-        if pct_missing > 0.5: # Более 50%
+        if pct_missing > 0.5: 
             obs.append({
                 "col": col, "type": "danger", "badge": "Missing",
                 "msg": f"Пропущено {pct_missing:.1%} данных."
@@ -107,9 +92,7 @@ def generate_quick_observations(df):
                 "msg": f"Имеет {n_missing} ({pct_missing:.1%}) пропусков."
             })
 
-        # C. HIGH CARDINALITY (Много уникальных - для строк)
         if pd.api.types.is_object_dtype(series) or pd.api.types.is_categorical_dtype(series):
-            # Если уникальных значений почти столько же сколько строк (но не 1 в 1)
             pct_unique = n_unique / rows
             if n_unique == rows:
                 obs.append({
@@ -122,26 +105,17 @@ def generate_quick_observations(df):
                     "msg": f"Очень много уникальных значений ({n_unique}). Не рекомендуется для группировки."
                 })
 
-        # D. NUMERIC CHECKS
         if pd.api.types.is_numeric_dtype(series):
-            # Zeros (Нули)
             n_zeros = (series == 0).sum()
             pct_zeros = n_zeros / rows
-            
-            # Игнорируем, если колонка бинарная (состоит только из 0 и 1)
             is_binary = n_unique == 2 and set(series.dropna().unique()) <= {0, 1}
             
-            if not is_binary and pct_zeros > 0.1: # Больше 10% нулей
+            if not is_binary and pct_zeros > 0.1:
                 obs.append({
                     "col": col, "type": "info", "badge": "Zeros",
                     "msg": f"Содержит {pct_zeros:.1%} нулей."
                 })
             
-            # Negatives (Отрицательные - опционально, иногда полезно знать)
-            # n_neg = (series < 0).sum()
-            # if n_neg > 0: ... (можно добавить, если нужно)
-
-            # Infinite
             n_inf = np.isinf(series).sum()
             if n_inf > 0:
                 obs.append({
@@ -149,8 +123,6 @@ def generate_quick_observations(df):
                     "msg": f"Содержит {n_inf} бесконечных значений (inf)."
                 })
 
-            # Skewness (Только экстремальная, чтобы не раздражать)
-            # Обычный порог 3, мы ставим 20, чтобы ловить только совсем 'улетевшие' хвосты
             skew = series.skew()
             if abs(skew) > 20: 
                 obs.append({
@@ -166,65 +138,34 @@ def generate_quick_observations(df):
         
     return obs
 
-# --- НОВАЯ ФУНКЦИЯ ИНТЕРПРЕТАЦИИ РАСПРЕДЕЛЕНИЯ ---
 def analyze_distribution(df, col):
-    """Возвращает текстовое описание и советы для одной колонки"""
     series = df[col].dropna()
     if len(series) == 0: return {"status": "Пусто", "text": "Нет данных."}
     
     desc = series.describe()
     skew = series.skew()
-    kurt = series.kurtosis()
     
-    # 1. Анализ формы
     if abs(skew) < 0.5: form = "симметричное (похоже на нормальное)."
-    elif skew > 0: form = f"скошено вправо (хвост справа). Среднее ({desc['mean']:.2f}) > Медианы ({desc['50%']:.2f})."
-    else: form = "скошено влево (хвост слева)."
+    elif skew > 0: form = f"скошено вправо. Среднее ({desc['mean']:.2f}) > Медианы ({desc['50%']:.2f})."
+    else: form = "скошено влево."
     
-    # 2. Выбросы (грубая оценка по 3 сигмам)
     z_scores = np.abs(stats.zscore(series))
     outliers_pct = (z_scores > 3).sum() / len(series) * 100
     
     outlier_text = "Выбросов почти нет."
-    if outliers_pct > 1: outlier_text = f"Обнаружено ~{outliers_pct:.1f}% потенциальных выбросов (значения далеко от среднего)."
+    if outliers_pct > 1: outlier_text = f"Обнаружено ~{outliers_pct:.1f}% потенциальных выбросов."
     
-    # 3. Совет
     advice = "Данные выглядят хорошо."
-    if abs(skew) > 2: advice = "💡 Совет: Из-за сильной скошенности попробуйте применить логарифмирование (Log Scale) или удаление выбросов."
-    if outliers_pct > 5: advice = "⚠️ Внимание: Много выбросов. Проверьте вкладку 'Качество' -> 'Выбросы'."
+    if abs(skew) > 2: advice = "Совет: Из-за сильной скошенности попробуйте применить логарифмирование или удаление выбросов."
+    if outliers_pct > 5: advice = "Внимание: Много выбросов. Проверьте вкладку 'Качество' -> 'Выбросы'."
     
-    full_text = [
+    return [
         f"**Форма:** Распределение {form}",
         f"**Разброс:** {outlier_text}",
         f"**Статистика:** Min: {desc['min']:.2f}, Max: {desc['max']:.2f}, Mean: {desc['mean']:.2f}",
         advice
     ]
-    
-    return full_text
 
-# --- BASICS ---
-def get_dataset_overview(df):
-    return {
-        "rows": df.shape[0], "cols": df.shape[1],
-        "duplicates": df.duplicated().sum(),
-        "memory_mb": round(df.memory_usage(deep=True).sum() / 1024**2, 2)
-    }
-
-def get_variables_summary(df):
-    summary = []
-    for col in df.columns:
-        summary.append({
-            "Column": col,
-            "Type": str(df[col].dtype),
-            "Missing": df[col].isnull().sum(),
-            "Missing (%)": round(df[col].isnull().mean() * 100, 1),
-            "Unique": df[col].nunique()
-        })
-    return pd.DataFrame(summary)
-
-
-
-# --- OUTLIERS ---
 def get_outlier_details(df, col, method='iqr', threshold=3):
     series = df[col].dropna()
     if len(series) == 0: 
@@ -267,7 +208,6 @@ def get_nullity_correlation(df):
     if len(cols_with_missing) < 2: return pd.DataFrame()
     return df[cols_with_missing].isnull().corr()
 
-# --- TARGET & STATS ---
 def get_top_correlations(df, target_col, n=10):
     num_df = df.select_dtypes(include=['number'])
     if target_col not in num_df.columns or num_df.shape[1] < 2: 
@@ -291,7 +231,6 @@ def calculate_stat_inference(df, x_col, y_col):
     is_x_num = pd.api.types.is_numeric_dtype(df_clean[x_col])
     is_y_num = pd.api.types.is_numeric_dtype(df_clean[y_col])
 
-    # 1. Число vs Число (Корреляция Пирсона)
     if is_x_num and is_y_num:
         r, p = stats.pearsonr(df_clean[x_col], df_clean[y_col])
         return {
@@ -302,14 +241,10 @@ def calculate_stat_inference(df, x_col, y_col):
             "sig": p < 0.05
         }
 
-    # 2. Категория vs Категория (Хи-квадрат) - ДОБАВЛЕНО ЧТОБЫ ИСПРАВИТЬ ОШИБКУ
     elif not is_x_num and not is_y_num:
-        # Строим таблицу сопряженности
         contingency_table = pd.crosstab(df_clean[x_col], df_clean[y_col])
-        # Если таблица слишком маленькая
         if contingency_table.size < 4:
             return {"test": "Chi2", "stat": 0, "p": 1, "msg": "Мало категорий", "sig": False}
-            
         chi2, p, dof, expected = stats.chi2_contingency(contingency_table)
         return {
             "test": "Chi-Square", 
@@ -319,14 +254,9 @@ def calculate_stat_inference(df, x_col, y_col):
             "sig": p < 0.05
         }
 
-    # 3. Число vs Категория (T-test / ANOVA)
     else:
         cat, num = (x_col, y_col) if not is_x_num else (y_col, x_col)
-        
-        # Группируем числовые значения по категориям
         groups = [group[num].values for name, group in df_clean.groupby(cat)]
-        
-        # Удаляем пустые группы
         groups = [g for g in groups if len(g) > 1]
         
         if len(groups) < 2: 
@@ -347,7 +277,6 @@ def calculate_stat_inference(df, x_col, y_col):
             "sig": p < 0.05
         }
 
-# --- MULTIDIMENSIONAL ---
 def perform_dim_reduction(df, method='PCA', hue_col=None):
     num_df = df.select_dtypes(include=['number'])
     num_df_filled = num_df.fillna(num_df.mean())
@@ -390,8 +319,6 @@ def perform_dim_reduction(df, method='PCA', hue_col=None):
     result['msg'] = msg
     return result, msg
 
-# --- TIME SERIES (USING INTERPOLATION) ---
-
 def scan_stationarity_batch(df, date_col, freq='ORIG'):
     ts = df.copy()
     try: 
@@ -405,14 +332,12 @@ def scan_stationarity_batch(df, date_col, freq='ORIG'):
 
     for col in num_cols:
         if freq == 'ORIG':
-            # Для оригинала интерполяция обычно не нужна (или опасна, если индексы не регулярны)
             series = ts[col].dropna()
         else:
-            # Для ресемплинга используем линейную интерполяцию вместо ffill
             series = ts[col].resample(freq).mean().interpolate(method='linear').bfill().ffill()
 
         if len(series) < 10 or series.nunique() <= 1:
-            report.append({"Колонка": col, "Стационарен?": "❓ Мало данных", "P-value": "-", "Совет": "-"})
+            report.append({"Колонка": col, "Стационарен?": "Мало данных", "P-value": "-", "Совет": "-"})
             continue
 
         try:
@@ -425,7 +350,7 @@ def scan_stationarity_batch(df, date_col, freq='ORIG'):
         
         report.append({
             "Колонка": col,
-            "Стационарен?": "✅ Да" if is_stat else "❌ Нет",
+            "Стационарен?": "Да" if is_stat else "Нет",
             "P-value": round(p_val, 4) if isinstance(p_val, float) else p_val,
             "Совет": "ОК" if is_stat else "Нужен Diff=1"
         })
@@ -455,9 +380,6 @@ def analyze_time_series_deep(df, date_col, val_col, freq='D', window=7, diff_ord
         elif freq == 'ME' or freq == 'M': period = 12
         elif freq == 'QE' or freq == 'Q': period = 4
     
-    # ИНТЕРПОЛЯЦИЯ ЗДЕСЬ
-    # method='linear' - строит линии между точками
-    # bfill/ffill - для крайних случаев в начале/конце ряда
     y = y.interpolate(method='linear').bfill().ffill()
     
     if diff_order > 0:
@@ -481,16 +403,10 @@ def analyze_time_series_deep(df, date_col, val_col, freq='D', window=7, diff_ord
         
     return {"original": y, "rolling_mean": rm, "anomalies": anom, "trend": res.trend, "seasonal": res.seasonal, "resid": res.resid, "adf": {"p": round(adf[1], 4), "is_stat": is_stat}, "acf": lacf, "pacf": lpacf}
 
-
-# --- НОВАЯ ФУНКЦИЯ: Анализ связи двух переменных ---
 def analyze_bivariate(df, col_x, col_y):
-    """Возвращает текстовый инсайт о связи двух колонок"""
     df_clean = df[[col_x, col_y]].dropna()
-    
-    if len(df_clean) < 10:
-        return "Мало данных для анализа."
+    if len(df_clean) < 10: return "Мало данных для анализа."
         
-    # 1. Оба числовые
     if pd.api.types.is_numeric_dtype(df_clean[col_x]) and pd.api.types.is_numeric_dtype(df_clean[col_y]):
         corr, p_val = stats.pearsonr(df_clean[col_x], df_clean[col_y])
         
@@ -499,24 +415,18 @@ def analyze_bivariate(df, col_x, col_y):
         elif abs(corr) < 0.7: strength = "средняя"
         else: strength = "сильная"
         
-        direction = "положительная (чем больше X, тем больше Y)" if corr > 0 else "отрицательная (чем больше X, тем меньше Y)"
-        
-        significance = "статистически значима" if p_val < 0.05 else "НЕ значима (может быть случайной)"
+        direction = "положительная" if corr > 0 else "отрицательная"
+        significance = "статистически значима" if p_val < 0.05 else "НЕ значима"
         
         return f"**Тип:** Число vs Число.\n\n**Корреляция (Пирсон):** {corr:.2f}.\n\n**Вывод:** Обнаружена {strength} {direction} связь. Она {significance}."
 
-    # 2. Число vs Категория
     else:
-        # Определяем, кто есть кто
         num_col = col_x if pd.api.types.is_numeric_dtype(df_clean[col_x]) else col_y
         cat_col = col_y if num_col == col_x else col_x
         
-        # Группировка
         groups = df_clean.groupby(cat_col)[num_col]
         means = groups.mean().sort_values(ascending=False)
         
-        # ANOVA тест (есть ли разница между группами)
-        # Упрощенно: берем топ-5 групп
         top_groups = [group for name, group in groups][:5] 
         if len(top_groups) > 1:
             f_stat, p_val = stats.f_oneway(*top_groups)
@@ -528,16 +438,12 @@ def analyze_bivariate(df, col_x, col_y):
                "\n".join([f"- {k}: {v:.2f}" for k, v in means.head(3).items()]) + \
                f"\n\n**Вывод:** {sig_text}."
     
-
 def interpret_time_series_results(res):
-    if "error" in res:
-        return f"Ошибка: {res['error']}"
-    
-    # Только проверка стационарности
+    if "error" in res: return f"Ошибка: {res['error']}"
     is_stat = res['adf']['is_stat']
     p_val = res['adf']['p']
     
     if is_stat:
-        return f"✅ **Стационарность:** Ряд стационарен (p-value={p_val})."
+        return f"Стационарность: Ряд стационарен (p-value={p_val})."
     else:
-        return f"⚠️ **Стационарность:** Ряд НЕ стационарен (p-value={p_val})."
+        return f"Стационарность: Ряд НЕ стационарен (p-value={p_val})."

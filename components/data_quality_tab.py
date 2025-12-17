@@ -3,11 +3,10 @@ import dash_bootstrap_components as dbc
 from utils.visualizer import create_missing_bar, create_missing_matrix, create_nullity_heatmap
 from utils.analyzer import get_nullity_correlation
 
-# Вспомогательная функция для подсказок
 def make_title_with_info(title, info_id, tooltip_text):
     return html.Div([
         html.Span(title, className="fw-bold me-2"),
-        html.Span("ℹ️", id=info_id, style={"cursor": "pointer", "fontSize": "1rem", "color": "#17a2b8"}),
+        html.Span("(i)", id=info_id, style={"cursor": "pointer", "fontSize": "0.9rem", "color": "#17a2b8"}),
         dbc.Tooltip(tooltip_text, target=info_id, placement="right"),
     ], className="d-flex align-items-center mb-2")
 
@@ -19,9 +18,8 @@ def render_data_quality_tab(df):
     has_mis = len(mis_list) > 0
     def_mis = mis_list[0]['value'] if has_mis else None
 
-    # --- 1. STRUCTURE ---
     struct = dbc.Card([
-        dbc.CardHeader("🏗 Структура и управление"), 
+        dbc.CardHeader("Структура и управление"), 
         dbc.CardBody([
             dbc.Row([
                 dbc.Col([
@@ -53,10 +51,9 @@ def render_data_quality_tab(df):
         ])
     ], className="mb-4 shadow-sm border-0")
 
-    # --- 2. MISSING ---
     mis_ui = dbc.Card([
         dbc.CardHeader(
-            make_title_with_info("🧩 Анализ пропусков", "miss-help", "Nullity Correlation показывает связь факта пропуска в одной колонке с другой. Матрица визуализирует паттерны отсутствия данных.")
+            make_title_with_info("Анализ пропусков", "miss-help", "Nullity Correlation показывает связь факта пропуска в одной колонке с другой.")
         ), 
         dbc.CardBody([
             dbc.Row([
@@ -92,10 +89,9 @@ def render_data_quality_tab(df):
 
     hid = html.Div(style={'display':'none'}, children=[dcc.Dropdown(id='imp-s-col'), dcc.Dropdown(id='imp-s-strat'), dbc.Input(id='imp-s-val'), dbc.Button(id='btn-imp-s'), dcc.Dropdown(id='imp-g-tgt'), dcc.Dropdown(id='imp-g-by'), dcc.Dropdown(id='imp-g-st'), dbc.Button(id='btn-imp-g')]) if not has_mis else html.Div()
 
-    # --- 3. OUTLIERS ---
     out_ui = dbc.Card([
         dbc.CardHeader(
-            make_title_with_info("⚡ Диагностика и Лечение Выбросов", "out-help", "IQR (1.5 размаха) подходит для большинства данных. Z-Score (3 сигмы) — только для нормальных распределений. Винзоризация заменяет аномалии на пороговые значения.")
+            make_title_with_info("Диагностика и Лечение Выбросов", "out-help", "IQR (1.5 размаха) подходит для большинства данных. Z-Score (3 сигмы) — только для нормальных распределений.")
         ), 
         dbc.CardBody([
             dbc.Row([
@@ -129,7 +125,7 @@ def render_data_quality_tab(df):
             ]),
             
             html.Hr(),
-            html.H6("🔍 Предпросмотр выбросов (Топ 50 строк)", className="mb-3"),
+            html.H6("Предпросмотр выбросов (Топ 50 строк)", className="mb-3"),
             dash_table.DataTable(
                 id='out-table-preview', 
                 page_size=10, 
@@ -143,6 +139,6 @@ def render_data_quality_tab(df):
     return html.Div([
         html.H4("Управление качеством данных", className="mb-3"), 
         struct, 
-        dbc.Alert("✅ Пропусков в данных не найдено.", color="success", className="shadow-sm", style={'display':'none' if has_mis else 'block'}), 
+        dbc.Alert("Пропусков в данных не найдено.", color="success", className="shadow-sm", style={'display':'none' if has_mis else 'block'}), 
         mis_ui, hid, out_ui
     ])

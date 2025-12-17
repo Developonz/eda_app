@@ -7,20 +7,17 @@ def render_overview_tab(df):
     summary_df = get_variables_summary(df)
     all_cols_options = [{'label': c, 'value': c} for c in df.columns]
 
-    # --- KPI (без изменений) ---
-    def create_kpi(title, value, color, icon):
+    def create_kpi(title, value, color):
         return dbc.Col(dbc.Card([dbc.CardBody([dbc.Row([
-            dbc.Col(html.I(className=icon), width=3, style={'fontSize': '2rem', 'color': color}),
-            dbc.Col([html.H4(value, className="mb-0"), html.Small(title, className="text-muted")], width=9)
+            dbc.Col([html.H4(value, className="mb-0"), html.Small(title, className="text-muted")], width=12)
         ], align="center")])], className="shadow-sm h-100"), width=12, sm=6, md=4, lg=4, className="mb-3")
 
     kpi = dbc.Row([
-        create_kpi("Строк", f"{metrics['rows']:,}", "#0d6efd", "bi bi-table"),
-        create_kpi("Столбцов", metrics['cols'], "#0d6efd", "bi bi-columns"),
-        create_kpi("Дубликаты", metrics['duplicates'], "#ffc107" if metrics['duplicates'] > 0 else "#198754", "bi bi-files"),
+        create_kpi("Строк", f"{metrics['rows']:,}", "#0d6efd"),
+        create_kpi("Столбцов", metrics['cols'], "#0d6efd"),
+        create_kpi("Дубликаты", metrics['duplicates'], "#ffc107" if metrics['duplicates'] > 0 else "#198754"),
     ], className="mb-2")
 
-    # --- БЛОК НАБЛЮДЕНИЙ (без изменений) ---
     raw_obs = generate_quick_observations(df)
     type_order = {"danger": 0, "warning": 1, "info": 2, "success": 3}
     raw_obs.sort(key=lambda x: type_order.get(x['type'], 99))
@@ -40,21 +37,19 @@ def render_overview_tab(df):
         obs_elements.append(item)
 
     obs_card = dbc.Card([
-        dbc.CardHeader("🔔 Alerts & Observations"), 
+        dbc.CardHeader("Быстрые наблюдения"), 
         dbc.ListGroup(obs_elements, flush=True, style={'maxHeight': '400px', 'overflowY': 'auto'})
     ], className="mb-4 shadow-sm border-0")
 
-    # --- Настройки контекста (без изменений) ---
-    dataset_type_card = dbc.Card([dbc.CardHeader("⚙️ Настройки контекста"), dbc.CardBody([
+    dataset_type_card = dbc.Card([dbc.CardHeader("Настройки контекста"), dbc.CardBody([
         dbc.Row([
-            dbc.Col([html.Label("Тип данных:", className="fw-bold"), dcc.Dropdown(id='dataset-type-selector', options=[{'label': '📋 Стандартный', 'value': 'standard'}, {'label': '⏳ Временной ряд', 'value': 'ts'}, {'label': '🏭 Панельные', 'value': 'panel'}], value='standard', clearable=False)], width=6),
+            dbc.Col([html.Label("Тип данных:", className="fw-bold"), dcc.Dropdown(id='dataset-type-selector', options=[{'label': 'Стандартный', 'value': 'standard'}, {'label': 'Временной ряд', 'value': 'ts'}, {'label': 'Панельные', 'value': 'panel'}], value='standard', clearable=False)], width=6),
             dbc.Col([html.Div(id='ts-col-selector-container', style={'display': 'none'}, children=[html.Label("Колонка времени:", className="fw-bold"), dcc.Dropdown(id='global-time-col', options=all_cols_options, placeholder="Выберите дату...")])], width=6)
         ])
     ])], className="mb-4 shadow-sm")
 
-    # --- TYPE CHANGE (без изменений) ---
     type_change_card = dbc.Card([
-        dbc.CardHeader("🛠 Изменение типов данных"),
+        dbc.CardHeader("Изменение типов данных"),
         dbc.CardBody([
             dbc.Row([
                 dbc.Col([
@@ -80,9 +75,8 @@ def render_overview_tab(df):
         ])
     ], className="mb-4 shadow-sm")
 
-    # --- СЛОВАРЬ (без изменений) ---
     dictionary_card = dbc.Card([
-        dbc.CardHeader("📖 Словарь переменных"),
+        dbc.CardHeader("Словарь переменных"),
         dbc.CardBody([
             dash_table.DataTable(
                 data=summary_df.to_dict('records'),
@@ -96,7 +90,6 @@ def render_overview_tab(df):
         ])
     ], className="mb-4 shadow-sm")
 
-    # --- ИСПРАВЛЕННАЯ ТАБЛИЦА (Пример данных) ---
     head = dbc.Card([
         dbc.CardHeader("Пример данных"), 
         dbc.CardBody(
@@ -107,10 +100,10 @@ def render_overview_tab(df):
                     bordered=True, 
                     hover=True, 
                     responsive=True, 
-                    size='sm',  # <-- Сделали таблицу компактной (уменьшили отступы)
+                    size='sm', 
                     className="mb-0"
                 ),
-                style={'fontSize': '0.85rem'} # <-- Уменьшили шрифт
+                style={'fontSize': '0.85rem'}
             )
         )
     ], className="mb-4 shadow-sm")

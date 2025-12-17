@@ -5,13 +5,11 @@ import pandas as pd
 import plotly.express as px
 import numpy as np
 
-# IMPORTS
 from utils.data_manager import (parse_upload_and_save, load_data, save_data, rename_column, drop_columns, change_column_type, impute_missing_simple, impute_missing_grouped, remove_duplicates, handle_outliers)
 from utils.analyzer import (get_outlier_details, check_normality, get_top_correlations, perform_dim_reduction, analyze_time_series_deep, calculate_stat_inference, scan_stationarity_batch, analyze_distribution, interpret_time_series_results, analyze_bivariate)
 from utils.visualizer import (create_numeric_plots_detailed, create_categorical_plots_detailed, create_target_corr_plot, create_dim_reduction_plot, create_ts_plots, create_bivariate_plot, create_scree_plot, create_loadings_plot, create_global_correlation_plot, create_outlier_plots, create_missing_matrix)
 from utils.report_generator import generate_pdf_report
 
-# COMPONENTS
 from components.overview_tab import render_overview_tab
 from components.data_quality_tab import render_data_quality_tab
 from components.univariate_tab import render_univariate_tab
@@ -25,7 +23,7 @@ app.title = "Advanced EDA"
 navbar = dbc.Navbar(dbc.Container([dbc.NavbarBrand("Advanced EDA Tool", className="ms-2 fw-bold")]), color="dark", dark=True, className="mb-4 shadow-sm")
 
 upload_component = html.Div([
-    dcc.Upload(id='upload-data', children=html.Div(['📂 Перетащите файл или кликните (CSV/Excel/Parquet)']), 
+    dcc.Upload(id='upload-data', children=html.Div(['Перетащите файл или кликните (CSV/Excel/Parquet)']), 
                style={'lineHeight': '60px', 'borderWidth': '0px', 'textAlign': 'center', 'margin': '0'},
                multiple=False)
 ], style={'border': '2px dashed #3498db', 'borderRadius': '10px', 'backgroundColor': '#f8f9fa', 'padding': '10px', 'cursor': 'pointer'})
@@ -33,13 +31,12 @@ upload_component = html.Div([
 upload_area = dbc.Row([
     dbc.Col(upload_component, width=8),
     dbc.Col([
-        dbc.Button("💾 CSV", id="btn-download", color="success", className="h-50 w-100 mb-1 shadow-sm", style={'fontSize': '0.8rem'}),
+        dbc.Button("CSV", id="btn-download", color="success", className="h-50 w-100 mb-1 shadow-sm", style={'fontSize': '0.8rem'}),
         dcc.Download(id="download-dataframe-csv"),
         
-        dbc.Button("📄 PDF Отчет", id="btn-download-pdf", color="danger", className="h-50 w-100 shadow-sm", style={'fontSize': '0.8rem'}),
+        dbc.Button("PDF Отчет", id="btn-download-pdf", color="danger", className="h-50 w-100 shadow-sm", style={'fontSize': '0.8rem'}),
         dcc.Download(id="download-report-pdf"),
         
-        # Спиннер загрузки, так как генерация PDF занимает время
         dcc.Loading(id="loading-pdf", type="circle", children=html.Div(id="pdf-dump-div"))
     ], width=4, className="d-flex flex-column")
 ])
@@ -56,32 +53,29 @@ app.layout = html.Div([
         
         dbc.Card([
             dbc.CardHeader(dcc.Tabs(id='tabs', value='tab-overview', children=[
-                dcc.Tab(label='📊 Обзор', value='tab-overview'), 
-                dcc.Tab(label='🛠 Качество', value='tab-quality'),
-                dcc.Tab(label='📈 Распределения', value='tab-uni'), 
-                dcc.Tab(label='🎯 Целевой анализ', value='tab-target'),
-                dcc.Tab(label='🧬 Корреляции', value='tab-multi'), 
-                dcc.Tab(label='⏳ Временные ряды', value='tab-ts')
+                dcc.Tab(label='Обзор', value='tab-overview'), 
+                dcc.Tab(label='Качество', value='tab-quality'),
+                dcc.Tab(label='Распределения', value='tab-uni'), 
+                dcc.Tab(label='Целевой анализ', value='tab-target'),
+                dcc.Tab(label='Корреляции', value='tab-multi'), 
+                dcc.Tab(label='Временные ряды', value='tab-ts')
             ])), 
             dbc.CardBody(html.Div(id='tab-content'))
         ], className="shadow border-0")
     ], fluid=True, className="mb-5")
 ])
 
-# --- SYSTEM CALLBACKS ---
-
 @app.callback([Output('file-path', 'data'), Output('upload-msg', 'children'), Output('upload-msg', 'is_open')], [Input('upload-data', 'contents')], [State('upload-data', 'filename')])
 def upload_file(c, n):
     if not c: return dash.no_update, "", False
     p, e = parse_upload_and_save(c, n)
-    return (p, f"✅ Файл загружен: {n}", True) if not e else (None, f"❌ Ошибка: {e}", True)
+    return (p, f"Файл загружен: {n}", True) if not e else (None, f"Ошибка: {e}", True)
 
 @app.callback(Output("download-dataframe-csv", "data"), Input("btn-download", "n_clicks"), State("file-path", "data"), prevent_initial_call=True)
 def download_data(n, p):
     if not p: return dash.no_update
     return dcc.send_data_frame(load_data(p).to_csv, "cleaned_data.csv", index=False)
 
-# --- MAIN RENDER ---
 @app.callback(
     Output('tab-content', 'children'), 
     [Input('tabs', 'value'), Input('file-path', 'data'), Input('update-signal', 'data')],
@@ -103,7 +97,6 @@ def render_content(t, p, s, context):
     if t == 'tab-ts': return render_time_series_tab(df, default_date_col=time_col)
     return html.Div("404")
 
-# --- CONTEXT MANAGEMENT ---
 @app.callback(
     [Output('ts-col-selector-container', 'style'), Output('global-context-store', 'data')],
     [Input('dataset-type-selector', 'value'), Input('global-time-col', 'value')],
@@ -120,7 +113,6 @@ def update_context(dtype, time_col, current_data):
     
     return style, current_data
 
-# --- OVERVIEW TAB: TYPE CHANGE ---
 @app.callback(
     [Output('update-signal', 'data', allow_duplicate=True), 
      Output('ov-type-msg', 'children')],
@@ -142,10 +134,8 @@ def change_dtype_callback(n_clicks, p, s, col_to_change, new_type):
         return dash.no_update, dbc.Alert(f"Ошибка: {err}", color="danger", duration=4000)
     
     save_data(df, p)
-    
     return s + 1, dbc.Alert(f"Тип колонки '{col_to_change}' успешно изменен на '{new_type}'.", color="success", duration=3000)
 
-# --- DATA QUALITY ACTIONS (RENAME, DROP, IMPUTE, ETC.) ---
 @app.callback([Output('update-signal', 'data'), Output('upload-msg', 'children', allow_duplicate=True), Output('upload-msg', 'is_open', allow_duplicate=True), Output('missing-matrix-graph', 'figure')], 
               [Input('btn-rename', 'n_clicks'), Input('btn-drop', 'n_clicks'), Input('btn-dedup', 'n_clicks'), Input('btn-imp-s', 'n_clicks'), Input('btn-imp-g', 'n_clicks'), Input('btn-out-apply', 'n_clicks')], 
               [State('file-path', 'data'), State('update-signal', 'data'), State('mgmt-rename-col', 'value'), State('mgmt-new-name', 'value'), State('mgmt-drop-col', 'value'), State('dup-cols', 'value'), State('imp-s-col', 'value'), State('imp-s-strat', 'value'), State('imp-s-val', 'value'), State('imp-g-tgt', 'value'), State('imp-g-by', 'value'), State('imp-g-st', 'value'), 
@@ -167,7 +157,6 @@ def manage_data(b1,b2,b3,b4,b5,b6, p, s, ren_o, ren_n, drop_c, dup_c, is_c, is_s
 @app.callback(Output('imp-s-val', 'disabled'), Input('imp-s-strat', 'value'))
 def toggle_imp(v): return v != 'value'
 
-# --- OUTLIER DIAGNOSTICS ---
 @app.callback([Output('out-stats', 'children'), Output('out-graph', 'figure'), Output('out-table-preview', 'data'), Output('out-table-preview', 'columns'), Output('out-table-preview', 'style_data_conditional')],
               [Input('out-col', 'value'), Input('out-method', 'value'), Input('out-threshold', 'value'), Input('file-path', 'data'), Input('update-signal', 'data')])
 def update_out_viz(c, m, t, p, s):
@@ -196,13 +185,10 @@ def update_out_viz(c, m, t, p, s):
 def update_uni(c, p):
     if not c or not p: return html.Div()
     df = load_data(p)
-    
     content = html.Div()
     
     if pd.api.types.is_numeric_dtype(df[c]) and not pd.api.types.is_bool_dtype(df[c]):
-        # Убрали аргумент use_log
         f1, f2, f3 = create_numeric_plots_detailed(df, c)
-        
         d = df[c].describe()
         norm = check_normality(df, c)
         is_norm = norm['is_normal']
@@ -236,11 +222,8 @@ def update_uni(c, p):
                 dbc.Col(dcc.Graph(figure=f2, style={'height':'400px'}), width=4)
             ])
         ])
-    
-    # Возвращаем только content, без insight_text
     return content
 
-# --- TARGET ANALYSIS ---
 @app.callback([Output('target-corr-mini', 'figure'), Output('target-main-plot', 'figure'), Output('target-stats-card', 'children')], 
               [Input('target-y', 'value'), Input('target-x', 'value'), Input('target-color', 'value')], [State('file-path', 'data')])
 def update_target(y, x, color, p):
@@ -254,7 +237,6 @@ def update_target(y, x, color, p):
         stats_card = dbc.Card([dbc.CardHeader(f"Тест: {res['test']}", className="bg-light fw-bold"), dbc.CardBody([html.H4(res['msg'], className="text-success" if res['sig'] else "text-danger"), html.P(f"Stat: {res['stat']} | p: {res['p']}")])], color="light", outline=False, className="shadow-sm border")
     return mini, main, stats_card
 
-# --- MULTIDIMENSIONAL & CORR DRILLDOWN ---
 @app.callback(Output('global-corr-graph', 'figure'), [Input('tabs', 'value')], [State('file-path', 'data')])
 def update_global_heatmap(tab, p):
     if tab != 'tab-multi' or not p: return {}
@@ -290,7 +272,6 @@ def run_projection(n, m, h, p):
         det = dbc.Row([dbc.Col(dcc.Graph(figure=create_scree_plot(res['explained_variance'], res['n_95'])), width=6), dbc.Col(dcc.Graph(figure=create_loadings_plot(res['loadings'])), width=6)])
     return html.Div([top_alert, dcc.Graph(figure=fig, style={'height':'600px'}), det])
 
-# --- TIME SERIES ---
 @app.callback([Output('ts-scan-table', 'data'), Output('ts-scan-table', 'columns')],
               [Input('btn-ts-scan', 'n_clicks')], [State('ts-scan-date', 'value'), State('ts-scan-freq', 'value'), State('file-path', 'data')])
 def update_ts_scanner(n, date_col, freq, p):
@@ -308,21 +289,12 @@ def update_ts_scanner(n, date_col, freq, p):
 )
 def run_ts(n, d, v, f, w, diff, p):
     if not n: return html.Div(), html.Div()
-    
     res = analyze_time_series_deep(load_data(p), d, v, f, int(w), int(diff) if diff else 0)
-    
-    if "error" in res: 
-        return dbc.Alert(res['error'], color="danger"), html.Div()
+    if "error" in res: return dbc.Alert(res['error'], color="danger"), html.Div()
     
     f1, f2 = create_ts_plots(res)
-    
-    # Получаем короткий текст
     insight_text = interpret_time_series_results(res)
-    
-    # ИСПРАВЛЕНИЕ: Вместо карточки с заголовком используем простой Alert
-    # Если стационарен (зеленая галочка) - цвет success, иначе warning
-    alert_color = "success" if "✅" in insight_text else "warning"
-    
+    alert_color = "success" if "Стационарен" in insight_text else "warning"
     simple_alert = dbc.Alert(dcc.Markdown(insight_text), color=alert_color, className="mb-3 fw-bold")
     
     return html.Div([dcc.Graph(figure=f1), html.Hr(), dcc.Graph(figure=f2)]), simple_alert
@@ -334,19 +306,13 @@ def run_ts(n, d, v, f, w, diff, p):
     prevent_initial_call=True
 )
 def download_pdf_report(n, p, context):
-    if not n or not p:
-        return dash.no_update
-    
+    if not n or not p: return dash.no_update
     df = load_data(p)
-    if df is None:
-        return dash.no_update
-    
-    # Генерация PDF байтов
+    if df is None: return dash.no_update
     try:
         pdf_bytes = generate_pdf_report(df, context)
         return dcc.send_bytes(pdf_bytes, filename="eda_report.pdf")
     except Exception as e:
-        # В идеале здесь нужно выводить Alert, но для скачивания просто не вернем ничего
         print(f"Error generating PDF: {e}")
         return dash.no_update
 

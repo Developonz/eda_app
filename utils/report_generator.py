@@ -9,7 +9,6 @@ import plotly.express as px
 import plotly.graph_objects as go
 from datetime import datetime
 
-# Импорты ваших утилит
 from utils.analyzer import (
     get_dataset_overview, 
     generate_quick_observations, 
@@ -26,9 +25,7 @@ ASSETS_DIR = "assets"
 if not os.path.exists(ASSETS_DIR):
     os.makedirs(ASSETS_DIR)
 
-# --- ШРИФТЫ ---
 def get_system_font():
-    """Ищем Arial в Windows для кириллицы"""
     if platform.system() == "Windows":
         font_dir = os.path.join(os.environ.get("WINDIR", "C:\\Windows"), "Fonts")
         arial = os.path.join(font_dir, "arial.ttf")
@@ -38,32 +35,20 @@ def get_system_font():
     return None, None
 
 def clean_text(text):
-    """Убираем эмодзи и спецсимволы"""
     if not isinstance(text, str): return str(text)
-    replacements = {
-        "✅": "[OK]", "❌": "[NO]", "⚠️": "[!]", "💡": "[INFO]",
-        "📈": "", "🛑": "[STOP]", "⚡": "[!]", "🔑": "[ID]",
-        "⚖️": "", "➡️": "->", "📋": "", "⏳": "", "🏭": "", "⚙️": ""
-    }
-    for k, v in replacements.items():
-        text = text.replace(k, v)
     return text
 
 class AnalyticalReport(FPDF):
     def __init__(self):
-        # L = Landscape (Альбомная), A4
         super().__init__(orientation='L', unit='mm', format='A4')
-        
         self.font_path, self.bold_path = get_system_font()
         self.use_custom = False
-        
         if self.font_path:
             try:
                 self.add_font("ArialCustom", "", self.font_path)
                 self.add_font("ArialCustom", "B", self.bold_path)
                 self.use_custom = True
             except: pass
-        
         self.set_auto_page_break(auto=True, margin=15)
         self.page_width_effective = 277 
         self.bottom_margin_threshold = 185
@@ -82,9 +67,6 @@ class AnalyticalReport(FPDF):
     def ensure_space(self, h):
         if self.get_y() + h > self.bottom_margin_threshold:
             self.add_page()
-
-    def header(self):
-        pass
 
     def footer(self):
         self.set_y(-15)
@@ -116,14 +98,8 @@ class AnalyticalReport(FPDF):
                 except: pass
 
     def add_smart_table(self, df, color_rules=None):
-        """
-        color_rules: dict { 'ColumnName': lambda val: (r,g,b) or None }
-        """
         if df.empty: return
-
         display_df = df.astype(str)
-        
-        # Расчет ширины
         sample_df = display_df.head(50)
         col_widths = []
         for col in display_df.columns:
@@ -142,7 +118,7 @@ class AnalyticalReport(FPDF):
         def print_header():
             self.set_fill_color(230, 230, 230)
             self.set_font_safe("B", 9)
-            self.set_text_color(0, 0, 0) # Reset text color
+            self.set_text_color(0, 0, 0) 
             for i, col in enumerate(display_df.columns):
                 txt = clean_text(str(col))
                 max_chars = int(final_widths[i] * 0.45) 
@@ -162,69 +138,51 @@ class AnalyticalReport(FPDF):
 
             for i, col in enumerate(display_df.columns):
                 txt = clean_text(row[col])
-                
-                # --- ЛОГИКА ОКРАСКИ ---
                 fill = False
                 if color_rules and col in color_rules:
-                    # Вызываем функцию цвета, передавая исходное значение
-                    # (но нужно быть аккуратным с типами, передаем строку из display_df или raw?)
-                    # Лучше передать строку, а внутри функции парсить
                     color_rgb = color_rules[col](txt)
                     if color_rgb:
                         self.set_fill_color(*color_rgb)
                         fill = True
-                # -----------------------
 
                 max_chars = int(final_widths[i] * 0.45)
                 if len(txt) > max_chars: txt = txt[:max_chars] + ".."
                 
                 self.cell(final_widths[i], line_height, txt, border=1, align='C', fill=fill)
                 
-                # Сброс цвета после ячейки
                 if fill: 
                     self.set_fill_color(255, 255, 255)
                     self.set_text_color(0, 0, 0)
             self.ln()
         self.ln(5)
 
-# --- ФУНКЦИИ ДЛЯ ЦВЕТОВ ---
 def color_correlation(val_str):
     try:
         v = float(val_str)
     except:
         return None
-    
-    # Сильная связь (>0.75) - Красный
     if v >= 0.75: return (255, 180, 180)
-    # Средняя связь (>0.3) - Светло-красный
     if v >= 0.3: return (255, 235, 235)
-    # Сильная обратная (<-0.75) - Синий
     if v <= -0.75: return (180, 180, 255)
-    # Средняя обратная (<-0.3) - Светло-синий
     if v <= -0.3: return (235, 235, 255)
-    
     return None
 
 def color_stationarity(val_str):
-    # У нас текст "[OK] Да" или "[NO] Нет" (после очистки)
-    # Или "✅ Да" (до очистки, но в таблицу идет уже очищенный)
-    if "Да" in val_str or "OK" in val_str:
-        return (210, 255, 210) # Зеленый
-    if "Нет" in val_str or "NO" in val_str:
-        return (255, 210, 210) # Красный
+    if "Да" in val_str:
+        return (210, 255, 210) 
+    if "Нет" in val_str:
+        return (255, 210, 210)
     return None
 
 def generate_pdf_report(df, context=None):
     pdf = AnalyticalReport()
     
-    # --- 1. ОБЗОР ---
     pdf.chapter_title("1. Обзор данных")
     overview = get_dataset_overview(df)
     pdf.set_font_safe("B", 12)
     pdf.write_safe(f"Сводка: {overview['rows']} строк, {overview['cols']} колонок | Дубликатов: {overview['duplicates']}")
     pdf.ln(2)
 
-    # 1.1 Таблица типов
     pdf.ensure_space(30)
     pdf.set_font_safe("B", 11)
     pdf.write_safe("Типы данных по колонкам:")
@@ -232,7 +190,6 @@ def generate_pdf_report(df, context=None):
     dtype_df.columns = ['Признак', 'Тип данных']
     pdf.add_smart_table(dtype_df)
 
-    # 1.2 Pie Chart
     pdf.ensure_space(110)
     pdf.set_font_safe("B", 14) 
     pdf.cell(0, 10, clean_text("Распределение типов данных (Сводка):"), ln=True)
@@ -246,7 +203,6 @@ def generate_pdf_report(df, context=None):
                          legend=dict(font=dict(size=18), orientation="v", y=0.5))
     pdf.add_plot(fig_ov, h=100, w=160)
 
-    # --- 2. ПРОПУСКИ ---
     pdf.chapter_title("2. Анализ пропусков")
     missing_sum = df.isnull().sum()
     if missing_sum.sum() == 0:
@@ -271,7 +227,6 @@ def generate_pdf_report(df, context=None):
         miss_df['%'] = (miss_df['Кол-во пропусков'] / len(df) * 100).round(2).astype(str) + '%'
         pdf.add_smart_table(miss_df)
 
-    # --- 3. СТАТИСТИКА ---
     pdf.chapter_title("3. Статистические показатели")
     num_cols = df.select_dtypes(include=['number']).columns
     if len(num_cols) > 0:
@@ -283,7 +238,6 @@ def generate_pdf_report(df, context=None):
     else:
         pdf.write_safe("Числовые признаки отсутствуют.")
 
-    # --- 4. ВЫБРОСЫ ---
     pdf.chapter_title("4. Анализ выбросов (IQR Method)")
     out_summary = []
     for c in num_cols:
@@ -309,7 +263,6 @@ def generate_pdf_report(df, context=None):
     else:
         pdf.write_safe("Выбросов не обнаружено.")
 
-    # --- 5. КОРРЕЛЯЦИЯ ---
     pdf.chapter_title("5. Корреляционный анализ")
     if len(num_cols) > 1:
         pdf.write_safe("Таблица парных корреляций (Цветом выделена сила связи):")
@@ -335,7 +288,6 @@ def generate_pdf_report(df, context=None):
             corr_df = corr_df.sort_values(by=['Признак A', 'Abs'], ascending=[True, False])
             corr_df = corr_df.drop(columns=['Abs'])
             
-            # --- ПРИМЕНЯЕМ ЦВЕТА ---
             pdf.add_smart_table(corr_df, color_rules={
                 'Корреляция': color_correlation
             })
@@ -344,16 +296,12 @@ def generate_pdf_report(df, context=None):
     else:
         pdf.write_safe("Недостаточно данных.")
 
-    # --- 6. ВРЕМЕННЫЕ РЯДЫ ---
     if context and context.get('type') == 'ts':
         time_col = context.get('time_col')
         if time_col and time_col in df.columns:
             pdf.chapter_title(f"6. Временные ряды: {time_col}")
-            
             pdf.write_safe("Тест Дики-Фуллера (Стационарность):")
             report = scan_stationarity_batch(df, time_col)
-            
-
             pdf.add_smart_table(report, color_rules={
                 'Стационарен?': color_stationarity
             })

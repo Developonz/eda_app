@@ -12,29 +12,21 @@ def _truncate(text, length=30):
     return s[:length] + "..." if len(s) > length else s
 
 def _wrap_text(text, width=40):
-    """Разбивает текст на строки для тултипа"""
     return "<br>".join(textwrap.wrap(str(text), width=width))
 
-# --- PLOTS ---
-
-def create_numeric_plots_detailed(df, col): # Аргумент log_scale убран
+def create_numeric_plots_detailed(df, col):
     clean_original = df[col].dropna()
     template = "plotly_white"
     
-    # Гистограмма (без log_x)
     f1 = px.histogram(clean_original, x=clean_original, marginal="box", 
                       title=col, opacity=0.8, template=template)
     f1.update_layout(xaxis_title=col, yaxis_title="Count", height=400, margin=dict(l=40, r=40, t=60, b=40))
     
-    # ECDF (без log_x)
     f2 = px.ecdf(clean_original, x=clean_original, title="<b>Кумулятивная функция (ECDF)</b>", template=template)
     f2.update_layout(xaxis_title=col, yaxis_title="Probability", height=400, margin=dict(l=40, r=40, t=60, b=40))
 
-    # QQ-Plot
     try:
         data_for_qq = clean_original.copy()
-        # Убрана логика логарифмирования (np.log1p)
-        
         data_for_qq.replace([np.inf, -np.inf], np.nan, inplace=True)
         data_for_qq.dropna(inplace=True)
 
@@ -95,11 +87,9 @@ def create_missing_bar(df):
 def create_missing_matrix(df):
     d = df.sample(min(3000, len(df))) if len(df) > 3000 else df
     d = d.loc[:, d.isnull().any()]
-    
     if d.empty: return px.imshow([[0]], title="Нет пропусков (Clean)")
     
     matrix = d.isnull().astype(int)
-    
     f = px.imshow(matrix, aspect="auto", color_continuous_scale=[[0,'#ffffff'],[1,'#2c3e50']], title="<b>Карта пропусков</b> (Черный = NaN)")
     f.update_layout(
         template="plotly_white", 
@@ -112,7 +102,6 @@ def create_missing_matrix(df):
 
 def create_nullity_heatmap(corr):
     if corr.empty: return px.imshow([[0]], title="Нет данных")
-    
     cols = corr.columns.tolist()
     short_cols = [_truncate(c, 15) for c in cols]
     n_vars = len(corr)
@@ -154,14 +143,10 @@ def create_global_correlation_plot(df):
 
 def create_target_corr_plot(corr):
     if corr.empty: return px.bar(title="Нет корреляций")
-    
     corr = corr.sort_values('Correlation', ascending=True) 
     
-    # 1. Подготовка данных
     full_names = corr['Feature'].tolist()
-    # Агрессивное сокращение до 15 символов
     short_names = [_truncate(c, 15) for c in full_names]
-    # Перенос строк для тултипа
     wrapped_names = [_wrap_text(c, 40) for c in full_names]
     
     f = px.bar(corr, x='Correlation', y='Feature', orientation='h', 
@@ -171,49 +156,29 @@ def create_target_corr_plot(corr):
     f.update_traces(
         marker_color='#34495e',
         customdata=wrapped_names, 
-        # Тултип показывает полное имя и точное значение
         hovertemplate='<b>%{customdata}</b><br>Corr: %{x:.4f}<extra></extra>'
     )
     
     f.update_layout(
-        yaxis=dict(
-            tickmode='array', 
-            tickvals=np.arange(len(full_names)), 
-            ticktext=short_names,
-            title=None, # Убрали подпись Feature
-            automargin=True
-        ),
-        xaxis=dict(
-            title=None # Убрали подпись Correlation Coefficient
-        ),
-        # Фиксируем отступы, чтобы текст точно влез, но график не сжался в нитку
+        yaxis=dict(tickmode='array', tickvals=np.arange(len(full_names)), ticktext=short_names, title=None, automargin=True),
+        xaxis=dict(title=None),
         margin=dict(l=120, r=20, t=40, b=20),
         height=max(400, len(full_names)*45)
     )
-    
     return f
 
 def create_bivariate_plot(df, x_col, y_col, color_col=None):
-    # Если переменные совпадают — просто строим гистограмму распределения
     if x_col == y_col: 
         return px.histogram(df, x=x_col, color=color_col, title=f"Dist: {x_col}")
     
-    # --- ИСПРАВЛЕНИЕ: Убираем дубликаты колонок через set() ---
-    # Это предотвращает ошибку, если x_col и color_col совпадают
     cols = list(set([c for c in [x_col, y_col, color_col] if c]))
-    
     d = df[cols].dropna()
-    
-    if len(d) > 5000: 
-        d = d.sample(5000)
-    
+    if len(d) > 5000: d = d.sample(5000)
     template = "plotly_white"
     
-    # Проверяем типы данных
     xn = pd.api.types.is_numeric_dtype(d[x_col])
     yn = pd.api.types.is_numeric_dtype(d[y_col])
     
-    # 1. Число vs Число -> Scatter Plot
     if xn and yn: 
         return px.scatter(d, x=x_col, y=y_col, color=color_col, 
                           trendline="ols" if not color_col else None, 
@@ -221,13 +186,11 @@ def create_bivariate_plot(df, x_col, y_col, color_col=None):
                           title=f"<b>Scatter:</b> {y_col} vs {x_col}", 
                           opacity=0.7, template=template)
     
-    # 2. Число vs Категория -> Boxplot
     if (xn and not yn) or (not xn and yn): 
         return px.box(d, x=x_col, y=y_col, color=color_col, 
                       title=f"<b>Boxplot:</b> {y_col} by {x_col}", 
                       template=template)
     
-    # 3. Категория vs Категория -> Heatmap (Crosstab)
     return px.imshow(pd.crosstab(d[x_col], d[y_col]), text_auto=True, aspect="auto", 
                      title=f"<b>Heatmap:</b> {y_col} vs {x_col}", 
                      template=template)
@@ -260,19 +223,21 @@ def create_outlier_plots(df, col, mask, lower, upper):
     fig.update_layout(height=700, showlegend=True, template=template)
     return fig
 
-# Functions below remain unchanged but included for completeness
 def create_dim_reduction_plot(res_df, hue_col=None):
     return px.scatter(res_df, x='Component 1', y='Component 2', color=hue_col if hue_col in res_df.columns else None, title="<b>Проекция (2D)</b>", opacity=0.8, template="plotly_white")
+
 def create_scree_plot(var, n_95):
     f = go.Figure()
     f.add_trace(go.Bar(y=var, name='Individual', marker_color='#3498db'))
     f.add_trace(go.Scatter(y=np.cumsum(var), name='Cumulative', mode='lines+markers', line_color='#e67e22'))
     f.update_layout(title="<b>Scree Plot</b>", height=350, template="plotly_white")
     return f
+
 def create_loadings_plot(load):
     f = px.imshow(load[['PC1','PC2']].T, text_auto=".2f", aspect="auto", color_continuous_scale='RdBu_r', title="<b>PCA Loadings</b>")
     f.update_layout(height=350, template="plotly_white")
     return f
+
 def create_ts_plots(res):
     if "error" in res: return px.line(title=res['error']), px.line()
     f1 = make_subplots(rows=4, cols=1, shared_xaxes=True, subplot_titles=("Dynamics", "Trend", "Seasonal", "Resid"))

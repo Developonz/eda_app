@@ -1,5 +1,3 @@
-# utils/data_manager.py
-
 import base64
 import io
 import os
@@ -19,9 +17,7 @@ def parse_upload_and_save(contents, filename):
             try: df = pd.read_csv(io.StringIO(decoded.decode('utf-8')), sep=None, engine='python')
             except: df = pd.read_csv(io.StringIO(decoded.decode('cp1251')), sep=None, engine='python')
         elif 'xls' in filename.lower(): df = pd.read_excel(io.BytesIO(decoded))
-        # --- ДОБАВЛЕНО ---
         elif 'parquet' in filename.lower(): df = pd.read_parquet(io.BytesIO(decoded))
-        # -----------------
         else: return None, "Формат не поддерживается"
         
         df.columns = df.columns.str.strip()
@@ -42,8 +38,6 @@ def save_data(df, file_path):
         if file_path: df.to_parquet(file_path); return True
         return False
     except: return False
-
-# --- МОДИФИКАЦИЯ ДАННЫХ ---
 
 def rename_column(df, old_name, new_name):
     if old_name in df.columns and new_name: return df.rename(columns={old_name: new_name})
@@ -107,32 +101,23 @@ def impute_missing_grouped(df, target_col, group_col, strategy):
             if not m.empty: df[target_col] = df[target_col].fillna(m[0])
     return df
 
-# --- OUTLIER HANDLING (UPDATED) ---
 def handle_outliers(df, col, method='iqr', threshold=3, action='drop'):
-    # Сначала ищем выбросы (используем ту же логику, что в analyzer)
     details = get_outlier_details(df, col, method, float(threshold))
     mask = details['mask']
     
     if not mask.any(): return df
     
     if action == 'drop':
-        # Удаляем строки, где mask == True
         return df[~mask].copy()
-    
     elif action == 'clip':
-        # Винзоризация: заменяем на границы
         lower, upper = details['lower'], details['upper']
         df[col] = df[col].clip(lower=lower, upper=upper)
         return df
-        
     elif action == 'median':
-        # Заменяем медианой "нормальных" данных
         normal_median = df.loc[~mask, col].median()
         df.loc[mask, col] = normal_median
         return df
-        
     elif action == 'nan':
-        # Ставим NaN
         df.loc[mask, col] = np.nan
         return df
         
