@@ -1,3 +1,5 @@
-components/__pycache__
-utils/__pycache__
-data_cache
+components/__pycache__/
+utils/__pycache__/
+reports_cache/
+data_cache/
+assets/
